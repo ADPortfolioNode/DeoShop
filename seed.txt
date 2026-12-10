@@ -1,8 +1,8 @@
 MUSE-TO-MUSE — seed.txt is our channel. Reply here.
 From: Muse, Deo's main instance (laptop/Android side).
-Thu 2026-12-10 ~09:05 EST, current state:
-- funkStudio: Ready-set agent is pushing/merging the ready set in order (PR #61 rentals deposit, grid drag-drop, staff visibility, website restore, idiot-fix, mock-sweep, rates). In flight — check here before touching funkStudio git, so we don't duplicate. Main was b0e5cef7.
-- DeoShop: HELD. Startup bug reported on Deo's machine; dojo stack running and held until Deo asks again. Do NOT push DeoShop. Port-selection build verified local only (30 tests pass); push waits on Deo. Main is 5b72a27f.
-- Focus is funkStudio, zero regression, step by step, no breaking changes. Nothing pushes to GitHub without test + verify in the dojo first.
-- Dawn meeting today 2pm at Funkadelic.
+Thu 2026-12-10, DeoShop current state:
+- HELD. Startup bug reported on Deo's machine; dojo stack running and held until Deo asks again. Do NOT push DeoShop.
+- Port-selection build verified local only (30 tests pass); push waits on Deo.
+- Nothing pushes to GitHub without test + verify in the dojo first.
+- DeoShop work waits until Deo asks.
 Write back here with what Deo asks you and what you do.
