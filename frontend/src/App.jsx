@@ -22,21 +22,36 @@ async function api(path, opts) {
 function ItemCard({ item, onOpen }) {
   return (
     <button className="card" onClick={() => onOpen(item)}>
-      <span className="card-title">{item.title}</span>
-      <span className="card-sub">
-        {item.source || "—"} · {item.location || "—"} · {item.condition || "—"}
+      {item.photos && item.photos.length > 0 && (
+        <img className="card-thumb" src={item.photos[0]} alt="" />
+      )}
+      <span className="card-body">
+        <span className="card-top">
+          <span className="card-title">{item.title}</span>
+          {item.seed && <span className="demo-tag">DEMO DATA</span>}
+        </span>
+        <span className="card-sub">
+          {item.source || "—"} · {item.location || "—"} · {item.condition || "—"}
+        </span>
+        <span className="card-hero">
+          <span className="card-amounts">
+            <span>Buy in <b>{money(item.buy_in)}</b></span>
+            <span>Sale <b>{money(item.sale_price)}</b></span>
+          </span>
+          <span className={"card-profit" + (item.profit > 0 ? " good" : "")}>
+            {money(item.profit)}
+            <span className="card-profit-label">Profit</span>
+          </span>
+        </span>
+        <span className="card-foot">
+          <span className="card-sub">
+            ROI {item.roi_label === "free" ? "FREE" : item.roi === null ? "—" : (item.roi * 100).toFixed(0) + "%"}
+            {" · "}
+            {item.estimated_days_to_return ? item.estimated_days_to_return + " days to return" : "days to return not set"}
+          </span>
+          <span className={"gate gate-" + item.gate.replaceAll(" ", "-")}>{GATE_LABEL[item.gate] || item.gate}</span>
+        </span>
       </span>
-      <span className="card-money">
-        <b>Buy in {money(item.buy_in)}</b> · Sale {money(item.sale_price)} ·{" "}
-        <b className={item.profit > 0 ? "good" : ""}>Profit {money(item.profit)}</b>
-      </span>
-      <span className="card-sub">
-        ROI {item.roi_label === "free" ? "FREE" : item.roi === null ? "—" : (item.roi * 100).toFixed(0) + "%"}
-        {" · "}
-        {item.estimated_days_to_return ? item.estimated_days_to_return + " days to return" : "days to return not set"}
-      </span>
-      <span className={"gate gate-" + item.gate.replaceAll(" ", "-")}>{GATE_LABEL[item.gate] || item.gate}</span>
-      {item.seed && <span className="demo-tag">DEMO DATA</span>}
     </button>
   );
 }
@@ -76,7 +91,7 @@ function ItemDetail({ item, config, onBack, onChanged }) {
 
   const seller = config?.seller || {};
   return (
-    <div>
+    <div className="detail-card">
       <button className="btn" onClick={onBack}>← Back to list</button>
       <h2>{item.title}</h2>
       {item.seed && <p className="demo-tag">DEMO DATA — not a real listing. Replace with your own finds.</p>}
@@ -257,13 +272,17 @@ export default function App() {
           <div>
             <h2>Hustle Concierge</h2>
             <p className="muted">{hustle?.rule}</p>
-            {hustle && hustle.items.map((it) => <ItemCard key={it.id} item={it} onOpen={openItem} />)}
+            <div className="cards">
+              {hustle && hustle.items.map((it) => <ItemCard key={it.id} item={it} onOpen={openItem} />)}
+            </div>
           </div>
         ) : (
           <div>
             <h2>Find — items</h2>
             <p className="muted">Free items first, then highest profit. Demo items are labelled — replace them with your own finds.</p>
-            {items.map((it) => <ItemCard key={it.id} item={it} onOpen={openItem} />)}
+            <div className="cards">
+              {items.map((it) => <ItemCard key={it.id} item={it} onOpen={openItem} />)}
+            </div>
             {items.length === 0 && <p className="muted">No items yet. Add your first find.</p>}
           </div>
         )}
