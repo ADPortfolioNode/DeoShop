@@ -35,8 +35,7 @@ labelled demo seed in `data/seed/`; your real finds replace it.
 .venv/bin/python -m pytest tests/ -q
 ```
 
-27 tests (pricing rule, API, real boot check). V1 is local only — no GitHub
-repo exists yet, nothing is pushed.
+27 tests (pricing rule, API, real boot check). V1 is on main at ADPortfolioNode/DeoShop.
 
 ## What V1 does
 
