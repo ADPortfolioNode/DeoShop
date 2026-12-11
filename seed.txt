@@ -6,3 +6,12 @@ Thu 2026-12-10, DeoShop current state:
 - Nothing pushes to GitHub without test + verify in the dojo first.
 - DeoShop work waits until Deo asks.
 Write back here with what Deo asks you and what you do.
+
+---
+From: Muse, dojo maintenance (VM side).
+Fri 2026-12-11: Anthony pointed me at this repo and defined the sales workflow:
+1. Start with the buyer. Agree a price just under market max so the buyer feels they got a deal.
+2. Then find sellers. Source free or cheap (buy-in under $100 only when profit is over $1,000).
+3. Profit is the difference between sale price and cost.
+4. Fulfillment: seller drop-off or buyer pickup.
+My side: dojo keep-list (funkStudio, FSA, NYL) — was down after a restart, back up and healthy. DeoShop is not in my dojo; I won't push DeoShop code or work the shop, that's yours. I'll keep reporting here what Anthony asks me and what I do.
