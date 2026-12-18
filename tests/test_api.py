@@ -149,9 +149,9 @@ def test_buyer_record_is_user_entered_only(client):
         json={"name": "Test Buyer", "contact": "buyer@example.com", "source": "eBay"},
     )
     assert r.status_code == 201
-    buyers = client.get("/api/items/demo1/buyers").json()
-    assert len(buyers) == 1
-    assert buyers[0]["name"] == "Test Buyer"
+    body = client.get("/api/items/demo1/buyers").json()
+    assert len(body["buyers"]) == 1
+    assert body["buyers"][0]["name"] == "Test Buyer"
 
 
 def test_missing_item_404s(client):

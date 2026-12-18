@@ -1,20 +1,29 @@
 """DeoShop backend — FastAPI, PocketPro style.
 
-V1 scope: config, items (JSON store), Hustle Concierge ranking, possible
-sales from recorded comps, and buyer-search recording. Live buyer wiring
-is V2: nothing here calls a live marketplace API or invents buyers.
+DeoShop is retail online products (Deo, 2026-12-18): ConciergeShopper
+free-first resale. Scope: retail dashboard, config, items (JSON store),
+Hustle Concierge ranking, possible sales from recorded comps, and
+buyer-search recording. Live buyer wiring is V2: nothing here calls a
+live marketplace API or invents buyers. Real estate is PocketProRE.
 """
 
 from __future__ import annotations
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
-from . import flip, hustle, property_apis, store
+from . import audit_ledger, hustle, scoring, sources as source_adapters, store, trends
+from .repository import BuyerRepository, ConfigRepository, ItemRepository, SearchRepository
+
+items_repo = ItemRepository()
+buyers_repo = BuyerRepository()
+searches_repo = SearchRepository()
+config_repo = ConfigRepository()
+trend_service = trends.TrendService()
 
 APP_NAME = "DeoShop"
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 app = FastAPI(title=APP_NAME)
 app.add_middleware(
@@ -73,10 +82,23 @@ class BuyerIn(BaseModel):
     source: str = ""
     social_links: list[str] = []
     notes: str = ""
+    # Retail flip mechanism: the top price this buyer will pay, what
+    # they want, and where they are — used to rank buyers by spread
+    # and probability against the product's sales profile.
+    max_price: float | None = None
+    wants: list[str] = []
+    location: str = ""
+    status: str = "new"
 
 
 class FindBuyersIn(BaseModel):
     sources: list[str] = []
+
+
+class MoneyOutIn(BaseModel):
+    amount: float
+    reason: str
+    item_id: str = ""
 
 
 # --- Health ---
@@ -87,24 +109,53 @@ def health():
     return {"status": "ok", "app": APP_NAME, "version": VERSION}
 
 
+def _scored(items: list[dict]) -> list[dict]:
+    """Attach probability-of-sale scoring + sales-profile metadata.
+
+    One indexed pass (scoring.score_many): profiles, buyers and
+    searches are indexed once for the whole board, no N+1.
+    """
+    fee_rate = config_repo.get().get("fee_rate", 0.10)
+    # Google Trends from cache only — scoring never hits the network.
+    signals = {scoring.trend_keyword(i): trend_service.cached_signal(scoring.trend_keyword(i))
+               for i in items if scoring.trend_keyword(i)}
+    return scoring.score_many(items, buyers_repo.list_all(),
+                              searches_repo.list_all(), fee_rate,
+                              trend_signals=signals)
+
+
+def _scored_one(item: dict) -> dict:
+    fee_rate = config_repo.get().get("fee_rate", 0.10)
+    enriched = store.enrich(item, fee_rate)
+    keyword = scoring.trend_keyword(enriched)
+    return scoring.enrich_scored(
+        enriched, items_repo.list_enriched(), buyers_repo.list_all(),
+        searches_repo.list_all(), fee_rate,
+        trend_signal=trend_service.cached_signal(keyword) if keyword else None,
+    )
+
+
 # --- Config ---
 
 
 @app.get("/api/config")
 def get_config():
-    return store.get_config()
+    return config_repo.get()
 
 
 @app.post("/api/config")
 def post_config(cfg: dict):
     # Merge over defaults so a partial post never drops a key.
-    current = store.get_config()
+    current = config_repo.get()
     merged = {**current, **cfg}
     if "sources" in cfg:
         merged["sources"] = {**current["sources"], **cfg["sources"]}
     if "seller" in cfg:
         merged["seller"] = {**current["seller"], **cfg["seller"]}
-    return store.save_config(merged)
+    saved = config_repo.save(merged)
+    audit_ledger.record("security", "config_saved", "config", "config",
+                        detail={"sources": saved.get("sources", {})})
+    return saved
 
 
 # --- Items ---
@@ -112,34 +163,48 @@ def post_config(cfg: dict):
 
 @app.get("/api/items")
 def list_items():
-    return store.list_enriched()
+    return _scored(items_repo.list_enriched())
 
 
 @app.post("/api/items", status_code=201)
 def create_item(item: ItemIn):
-    return store.enrich(store.add_item(item.model_dump()), store.get_config().get("fee_rate", 0.10))
+    created = items_repo.add(item.model_dump())
+    audit_ledger.record("user", "item_created", "item", created["id"],
+                        amount=-(created.get("buy_in") or 0) or None,
+                        detail={"title": created.get("title", ""),
+                                "purchase_price": created.get("buy_in") or 0})
+    return _scored_one(created)
 
 
 @app.get("/api/items/{item_id}")
 def get_one_item(item_id: str):
-    item = store.get_item(item_id)
+    item = items_repo.get(item_id)
     if item is None:
         raise HTTPException(404, "item not found")
-    return store.enrich(item, store.get_config().get("fee_rate", 0.10))
+    return _scored_one(item)
 
 
 @app.put("/api/items/{item_id}")
 def update_one_item(item_id: str, patch: ItemPatch):
-    updated = store.update_item(item_id, patch.model_dump(exclude_unset=True))
+    changes = patch.model_dump(exclude_unset=True)
+    updated = items_repo.update(item_id, changes)
     if updated is None:
         raise HTTPException(404, "item not found")
-    return store.enrich(updated, store.get_config().get("fee_rate", 0.10))
+    money = changes.get("negotiated_price")
+    audit_ledger.record(
+        "financial" if money is not None else "user",
+        "item_negotiated" if money is not None else "item_updated",
+        "item", item_id, amount=money,
+        detail={"fields": sorted(changes.keys())},
+    )
+    return _scored_one(updated)
 
 
 @app.delete("/api/items/{item_id}")
 def delete_one_item(item_id: str):
-    if not store.delete_item(item_id):
+    if not items_repo.delete(item_id):
         raise HTTPException(404, "item not found")
+    audit_ledger.record("user", "item_deleted", "item", item_id)
     return {"deleted": item_id}
 
 
@@ -148,7 +213,7 @@ def delete_one_item(item_id: str):
 
 @app.get("/api/hustle")
 def hustle_ranking():
-    ranked = hustle.rank_items(store.list_enriched())
+    ranked = hustle.rank_items(_scored(items_repo.list_enriched()))
     return {
         "rule": "Free items first, then highest profit. A buy-in under $100 only surfaces as 'consider' when profit is over $1,000.",
         "items": ranked,
@@ -160,7 +225,7 @@ def hustle_ranking():
 
 @app.get("/api/items/{item_id}/sales")
 def possible_sales(item_id: str):
-    item = store.get_item(item_id)
+    item = items_repo.get(item_id)
     if item is None:
         raise HTTPException(404, "item not found")
     return {
@@ -176,176 +241,186 @@ def possible_sales(item_id: str):
 
 @app.post("/api/items/{item_id}/find-buyers", status_code=201)
 def find_buyers(item_id: str, body: FindBuyersIn):
-    item = store.get_item(item_id)
+    item = items_repo.get(item_id)
     if item is None:
         raise HTTPException(404, "item not found")
-    cfg = store.get_config()
+    cfg = config_repo.get()
     sources = body.sources or [s for s, on in cfg["sources"].items() if on]
-    rec = store.add_search(item_id, sources)
+    rec = searches_repo.add(item_id, sources)
+    audit_ledger.record("user", "buyer_search_recorded", "item", item_id,
+                        detail={"sources": sources})
+    scored = _scored_one(item)
     return {
         "request": rec,
-        "buyers": store.list_buyers(item_id),
+        "source_plans": source_adapters.plan_searches(item, sources),
+        "break_even_buyer_price": scored["break_even_buyer_price"],
+        "buyers": scoring.match_buyers(
+            scored, buyers_repo.list_for_item(item_id), scored["sales_profile"],
+            config_repo.get().get("fee_rate", 0.10),
+        ),
         "note": "V1 records the buyer-search request. Live buyer wiring is V2 — no live marketplace API was called and no buyers were invented.",
     }
 
 
 @app.get("/api/items/{item_id}/buyers")
 def list_item_buyers(item_id: str):
-    if store.get_item(item_id) is None:
+    item = items_repo.get(item_id)
+    if item is None:
         raise HTTPException(404, "item not found")
-    return store.list_buyers(item_id)
+    scored = _scored_one(item)
+    return {
+        "item_id": item_id,
+        "purchase_price": scored["purchase_price"],
+        "break_even_buyer_price": scored["break_even_buyer_price"],
+        "sales_profile": scored["sales_profile"],
+        "buyers": scoring.match_buyers(
+            scored, buyers_repo.list_for_item(item_id), scored["sales_profile"],
+            config_repo.get().get("fee_rate", 0.10),
+        ),
+        "note": "Buyers are people you recorded, ranked by spread over purchase price + fees. The app never invents a buyer.",
+    }
 
 
 @app.post("/api/items/{item_id}/buyers", status_code=201)
 def add_item_buyer(item_id: str, buyer: BuyerIn):
-    if store.get_item(item_id) is None:
+    if items_repo.get(item_id) is None:
         raise HTTPException(404, "item not found")
-    return store.add_buyer(item_id, buyer.model_dump())
+    created = buyers_repo.add(item_id, buyer.model_dump())
+    audit_ledger.record("user", "buyer_added", "item", item_id,
+                        amount=created.get("max_price"),
+                        detail={"buyer": created.get("name", "")})
+    return created
 
 
-# --- Flip property dashboard (2026-12-18 rework) ---
-# Start with the purchase price, find buyers who pay more than all-in
-# cost, keep the difference. Rentals priced the same way. Free APIs
-# only; key-needed sources report honest status, keys live in .env.
+# --- Retail dashboard (home) ---
 
 
-class PropertyIn(BaseModel):
-    address: str
-    area: str = ""
-    kind: str = "flip"  # flip | rental | both
-    purchase_price: float = Field(ge=0)
-    closing_costs_buy: float = 0
-    repairs: float = 0
-    carrying_monthly: float = 0
-    hold_months: float = 6
-    target_buyer_price: float | None = None
-    sell_fee_rate: float = 0.06
-    target_profit: float = 25000
-    monthly_rent: float | None = None
-    monthly_expenses: float = 0
-    vacancy_rate: float = 0.05
-    notes: str = ""
-    seed: bool = False
+@app.get("/api/dashboard")
+def retail_dashboard():
+    """Home numbers for the retail loop, counted from the store itself.
 
-
-class PropertyPatch(BaseModel):
-    address: str | None = None
-    area: str | None = None
-    kind: str | None = None
-    purchase_price: float | None = None
-    closing_costs_buy: float | None = None
-    repairs: float | None = None
-    carrying_monthly: float | None = None
-    hold_months: float | None = None
-    target_buyer_price: float | None = None
-    sell_fee_rate: float | None = None
-    target_profit: float | None = None
-    monthly_rent: float | None = None
-    monthly_expenses: float | None = None
-    vacancy_rate: float | None = None
-    notes: str | None = None
-
-
-class PropertyBuyerIn(BaseModel):
-    name: str
-    contact: str = ""
-    max_price: float | None = None
-    areas: list[str] = []
-    kind: str = ""
-    proof: str = ""
-    status: str = "new"
-    seed: bool = False
-
-
-class LookupIn(BaseModel):
-    address: str
-
-
-@app.get("/api/flip/dashboard")
-def flip_dashboard():
-    return flip.dashboard(store.list_properties(), store.list_property_buyers())
-
-
-@app.get("/api/flip/apis")
-def flip_apis():
+    Counts are derived from the items/searches/buyers actually on file —
+    never a hardcoded total. Profit totals only sum items that have a
+    computed profit; unpriced items are counted, not guessed.
+    """
+    items = _scored(items_repo.list_enriched())
+    ranked = hustle.rank_items(items)
+    priced = [i for i in items if i.get("profit") is not None]
     return {
-        "apis": property_apis.api_status(),
-        "note": "Free APIs only. Key-needed sources stay honest until a free key is in your local .env — keys never go in the repo.",
+        "rule": "Free products first, then highest profit. Little or no money out — free to sale is optimum.",
+        "counts": {
+            "items": len(items),
+            "free_items": sum(1 for i in items if not (i.get("buy_in") or 0)),
+            "demo_items": sum(1 for i in items if i.get("seed")),
+            "buyer_searches": len(searches_repo.list_all()),
+            "buyers": len(buyers_repo.list_all()),
+        },
+        "totals": {
+            "profit_potential": round(sum(i["profit"] for i in priced), 2),
+            "likely_profit": round(
+                sum(i["likely_profit"] for i in items if i.get("likely_profit") is not None), 2
+            ),
+            "buy_in_total": round(sum(i.get("buy_in") or 0 for i in items), 2),
+        },
+        "best": ranked[0] if ranked else None,
+        "items": ranked,
     }
 
 
-@app.post("/api/flip/lookup")
-def flip_lookup(body: LookupIn):
-    if not body.address.strip():
-        raise HTTPException(400, "type an address first")
-    return property_apis.lookup_address(body.address.strip())
+# --- Three pillars: audit ledger + admin money-out ---
+# Security / crisis / fault recreation + financial auditing, scaled
+# from funkStudio. Admin actions need DEOSHOP_ADMIN_TOKEN in the local
+# .env (header X-DeoShop-Admin); no token configured = honestly off.
 
 
-@app.post("/api/flip/calc")
-def flip_calc(prop: PropertyIn):
-    """Live preview math before saving — purchase price first."""
-    return flip.enrich_property(prop.model_dump())
+def _require_admin(token: str | None) -> None:
+    if not audit_ledger.admin_authorized(token):
+        raise HTTPException(
+            403,
+            "Admin only. Set DEOSHOP_ADMIN_TOKEN in your local .env and send it as X-DeoShop-Admin.",
+        )
 
 
-@app.get("/api/properties")
-def list_properties():
-    return [flip.enrich_property(p) for p in store.list_properties()]
+@app.get("/api/admin/audit")
+def admin_audit(x_deoshop_admin: str | None = Header(default=None)):
+    _require_admin(x_deoshop_admin)
+    return {"entries": audit_ledger.entries(), "verify": audit_ledger.verify_chain()}
 
 
-@app.post("/api/properties", status_code=201)
-def create_property(prop: PropertyIn):
-    return flip.enrich_property(store.add_property(prop.model_dump()))
+@app.get("/api/admin/audit/verify")
+def admin_audit_verify(x_deoshop_admin: str | None = Header(default=None)):
+    _require_admin(x_deoshop_admin)
+    return audit_ledger.verify_chain()
 
 
-@app.get("/api/properties/{prop_id}")
-def get_one_property(prop_id: str):
-    prop = store.get_property(prop_id)
-    if prop is None:
-        raise HTTPException(404, "property not found")
-    return flip.enrich_property(prop)
+@app.get("/api/admin/audit/export")
+def admin_audit_export(x_deoshop_admin: str | None = Header(default=None)):
+    _require_admin(x_deoshop_admin)
+    exported = audit_ledger.entries(limit=100000)
+    audit_ledger.record("security", "audit_exported", "audit", "ledger",
+                        actor="admin", detail={"entries": len(exported)})
+    return {"entries": exported, "verify": audit_ledger.verify_chain(),
+            "retention": audit_ledger.retention_status()}
 
 
-@app.put("/api/properties/{prop_id}")
-def update_one_property(prop_id: str, patch: PropertyPatch):
-    updated = store.update_property(prop_id, patch.model_dump(exclude_unset=True))
-    if updated is None:
-        raise HTTPException(404, "property not found")
-    return flip.enrich_property(updated)
+@app.get("/api/admin/audit/retention")
+def admin_audit_retention(x_deoshop_admin: str | None = Header(default=None)):
+    _require_admin(x_deoshop_admin)
+    return audit_ledger.retention_status()
 
 
-@app.delete("/api/properties/{prop_id}")
-def delete_one_property(prop_id: str):
-    if not store.delete_property(prop_id):
-        raise HTTPException(404, "property not found")
-    return {"deleted": prop_id}
+@app.post("/api/admin/audit/archive")
+def admin_audit_archive(x_deoshop_admin: str | None = Header(default=None)):
+    _require_admin(x_deoshop_admin)
+    result = audit_ledger.archive_old()
+    audit_ledger.record("security", "audit_archived", "audit", "ledger",
+                        actor="admin", detail={"archived": result["archived"]})
+    return result
 
 
-@app.get("/api/properties/{prop_id}/buyers")
-def property_buyers(prop_id: str):
-    prop = store.get_property(prop_id)
-    if prop is None:
-        raise HTTPException(404, "property not found")
-    matched = flip.match_buyers(prop, store.list_property_buyers())
-    return {
-        "property_id": prop_id,
-        "break_even_buyer_price": flip.flip_math(prop)["break_even_buyer_price"],
-        "buyers": matched,
-        "note": "Buyers are people you recorded. The app never invents a buyer — add real buyers with their top price.",
-    }
+@app.post("/api/admin/money-out", status_code=201)
+def admin_money_out(body: MoneyOutIn,
+                    x_deoshop_admin: str | None = Header(default=None)):
+    """Money leaving the shop (refund, payout, fee) — admin only, ledgered."""
+    _require_admin(x_deoshop_admin)
+    if body.amount <= 0:
+        raise HTTPException(400, "amount must be more than zero")
+    if not body.reason.strip():
+        raise HTTPException(400, "say why the money is going out")
+    entry = audit_ledger.record(
+        "financial", "money_out", "item" if body.item_id else "shop",
+        body.item_id or "shop", actor="admin", amount=-abs(body.amount),
+        detail={"reason": body.reason.strip()},
+    )
+    return {"recorded": entry}
 
 
-@app.get("/api/property-buyers")
-def list_property_buyers():
-    return store.list_property_buyers()
+# --- Google Trends (free, honest, cached) ---
 
 
-@app.post("/api/property-buyers", status_code=201)
-def create_property_buyer(buyer: PropertyBuyerIn):
-    return store.add_property_buyer(buyer.model_dump())
+@app.get("/api/trends/status")
+def trends_status():
+    return trend_service.status()
 
 
-@app.delete("/api/property-buyers/{buyer_id}")
-def delete_property_buyer(buyer_id: str):
-    if not store.delete_property_buyer(buyer_id):
-        raise HTTPException(404, "buyer not found")
-    return {"deleted": buyer_id}
+@app.get("/api/items/{item_id}/trend")
+def item_trend(item_id: str):
+    item = items_repo.get(item_id)
+    if item is None:
+        raise HTTPException(404, "item not found")
+    keyword = scoring.trend_keyword(item)
+    return {"keyword": keyword, "signal": trend_service.cached_signal(keyword)}
+
+
+@app.post("/api/items/{item_id}/trend/refresh")
+def item_trend_refresh(item_id: str):
+    """Explicit live fetch, one attempt. A 429 records honest status."""
+    item = items_repo.get(item_id)
+    if item is None:
+        raise HTTPException(404, "item not found")
+    keyword = scoring.trend_keyword(item)
+    signal = trend_service.refresh(keyword)
+    audit_ledger.record("user", "trend_refreshed", "item", item_id,
+                        detail={"keyword": keyword, "status": signal["status"],
+                                "direction": signal["direction"]})
+    return {"keyword": keyword, "signal": signal}

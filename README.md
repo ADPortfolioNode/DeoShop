@@ -1,39 +1,58 @@
-# DeoShop — Flip Property Dashboard + Hustle Concierge
+# DeoShop — ConciergeShopper
 
-Mobile-first property flipping, PocketPro style. Purchase price first,
-profit priority.
+Retail online products, mobile-first, PocketPro style. Free-first
+resale, profit priority. DeoShop is retail — real estate is PocketProRE
+(Deo, 2026-12-18).
 
-## The flip loop (Deo, 2026-12-18)
+## The loop
 
-1. **Start with the purchase price.** Enter a property: what you pay,
-   closing costs, repairs, holding costs per month, months to sell.
-2. **Find buyers who will pay more.** Record real buyers with the top
-   price each will pay; the dashboard matches them to every property.
-   Anyone above the break-even buyer price pays more than all-in cost.
-3. **Keep the difference.** Buyer price minus all-in cost (including
-   selling fees) is what you keep — shown with ROI and months to return.
-4. **Rentals too.** Rent in, costs out: cash left per month/year and
-   yearly return on cash in, on the same property card.
+1. **Find it free or cheap.** Free to sale is optimum. A buy-in under
+   $100 only surfaces as "consider" when profit is over $1,000.
+2. **Price it right.** Sale price is just below what the market will
+   bear (from sold listings, not asking prices), or the requested
+   price — whichever is higher — and negotiated. Profit priority.
+3. **Find buyers who pay more.** On select, record a buyer search
+   across the enabled sources (Facebook Marketplace, Craigslist, eBay,
+   Google Shopping) and record real buyers with the top price each
+   will pay. Buyers are ranked by spread over purchase price + fees —
+   anyone above break-even pays more. The app never invents a buyer.
+4. **Keep the difference.** Buyer price minus purchase price minus
+   marketplace fees, shown with ROI and days to return. The Hustle
+   Concierge ranks free products first, then highest profit.
 
-The concierge always shows the profit angle, the break-even buyer
-price, and the most you can pay and still keep your target profit.
-SAMPLE properties/buyers are labelled — replace them with real ones.
-The app never invents a buyer, a price, or a rent.
+Same mechanism as PocketProRE, retail domain: every product carries a
+probability-of-sale score from previous recorded sales (evidence,
+price fit vs the typical buyer price, buyer demand, money-out gate),
+a likely-profit figure (profit × chance), and a typical-buyer sales
+profile — price band, trend, best source — built from recorded sold
+comps in its category. No comps means thin evidence, said plainly.
+Google Trends interest (direction, velocity, seasonality, regional
+interest) is a weighted indicator in the same score, through a cached
+strategy adapter: there is no official free Trends API and the
+unofficial endpoint rate-limits (verified HTTP 429, 2026-12-18), so
+signals cache for 24 hours, scoring reads cache only, refresh is one
+explicit attempt, and no signal means neutral trend points with the
+score from recorded sales only — trend data is never faked.
 
-## Free APIs (verified live 2026-12-18)
+## Patterns and pillars
 
-Keyless and wired: OpenStreetMap Nominatim (address → map point,
-~1 req/sec), US Census Geocoder (address → map point/area), NYC Open
-Data PLUTO (lot, year built, assessed value) and ACRIS (recorded
-sales/mortgages) — Socrata shared pool ~1,000 req/hour without a token.
+- Strategy: scoring weights (`ProbabilityStrategy`) and source
+  adapters (Facebook Marketplace / Craigslist / eBay / Google
+  Shopping behind one interface, created by one factory; Google
+  Trends provider is swappable the same way).
+- Repository: routes depend on item/buyer/search/config repositories,
+  not file layout.
+- Optimized ranking: profiles, buyers, and searches are indexed once
+  per board — no N+1 — with deterministic pure scoring functions.
+- Three pillars, scaled from funkStudio: audited actions, an
+  append-only hash-chained SQLite money ledger (triggers refuse
+  edits), admin-only money-out and ledger export/verify/archive
+  (`DEOSHOP_ADMIN_TOKEN` in local `.env`; unset = honestly disabled),
+  365-day retention status with the live ledger never pruned.
 
-Free tier, key needed (honest status in the app until a key is in your
-local `.env`, see `.env.example`): RentCast (50 free requests/month —
-value + rent estimates), HUD Fair Market Rents (free token), FRED
-mortgage rates (free key), Census ACS (free key).
-
-The original resale loop (free-first items, Hustle ranking, possible
-sales from sold comps) stays in the Find/Hustle tabs.
+Home ("Your shop") is the retail dashboard: product count, free count,
+likely profit, money in, and the ranked product cards. DEMO
+products are labelled — replace them with your own finds.
 
 ## Run it
 
@@ -58,22 +77,28 @@ labelled demo seed in `data/seed/`; your real finds replace it.
 .venv/bin/python -m pytest tests/ -q
 ```
 
-40 tests (flip math, buyer matching, free-API honesty, pricing rule, API, port resolution, real boot check).
+Retail dashboard, pricing rule, API, port resolution, real boot check.
 
-## What V1 does
+## What it does
 
-- Config: sources on/off (Facebook Marketplace, Craigslist, eBay, Google
-  Shopping), fee rate, seller profile shown to buyers for validation.
-- Items: full meta + photos, buy-in, requested price, market max from sold
-  comps, computed sale price / profit / ROI / days to return, gate status.
-- Hustle: ranked list, free first, then profit.
-- Possible sales per item: computed only from the item's recorded sold comps.
-- Find buyers: V1 records the search request. Live buyer wiring is V2 — the
-  backend calls no live marketplace API and invents no buyers.
+- Your shop: retail home dashboard, counts and profit totals derived
+  from the products actually on file.
+- Add: add a product with photos, condition, category, location,
+  source, buy-in, requested price, market max from sold comps, days to
+  return.
+- Find / Hustle: product cards and the Hustle Concierge ranking, free
+  first, then profit.
+- Product detail: full meta + photos, computed sale price / profit /
+  ROI / days to return, gate status, possible sales from recorded sold
+  comps only, find-buyers recording, seller profile shown to buyers for
+  validation.
+- Config: sources on/off, fee rate, seller profile.
 
-## What V1 does NOT do (V2)
+## What it does NOT do (V2)
 
-- Live marketplace search / live buyer results.
+- Live marketplace search / live buyer results. Buyer-search requests
+  are recorded; no live marketplace API is called and no buyers are
+  invented.
 - Real email or messaging to buyers/sellers.
 - Docker boot verified on this VM (containers cannot run here) — Docker
   files ship untested; native boot is the verified path here.

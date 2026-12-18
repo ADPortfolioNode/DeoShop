@@ -35,7 +35,7 @@ function ItemCard({ item, onOpen }) {
         </span>
         <span className="card-hero">
           <span className="card-amounts">
-            <span>Buy in <b>{money(item.buy_in)}</b></span>
+            <span>Purchase price <b>{money(item.purchase_price ?? item.buy_in)}</b></span>
             <span>Sale <b>{money(item.sale_price)}</b></span>
           </span>
           <span className={"card-profit" + (item.profit > 0 ? " good" : "")}>
@@ -51,6 +51,9 @@ function ItemCard({ item, onOpen }) {
           </span>
           <span className={"gate gate-" + item.gate.replaceAll(" ", "-")}>{GATE_LABEL[item.gate] || item.gate}</span>
         </span>
+        {item.probability_pct !== undefined && (
+          <span className="card-sub">{item.rating} — {item.probability_pct}% chance · likely profit {money(item.likely_profit)}</span>
+        )}
       </span>
     </button>
   );
@@ -58,13 +61,15 @@ function ItemCard({ item, onOpen }) {
 
 function ItemDetail({ item, config, onBack, onChanged }) {
   const [sales, setSales] = useState(null);
-  const [buyers, setBuyers] = useState([]);
+  const [buyers, setBuyers] = useState(null);
+  const [buyerDraft, setBuyerDraft] = useState({ name: "", contact: "", max_price: "", wants: "", location: "" });
   const [finding, setFinding] = useState("");
+  const [trendMsg, setTrendMsg] = useState("");
   const [negotiated, setNegotiated] = useState(item.negotiated_price ?? "");
 
   useEffect(() => {
     api(`/api/items/${item.id}/sales`).then(setSales).catch(() => setSales(null));
-    api(`/api/items/${item.id}/buyers`).then(setBuyers).catch(() => setBuyers([]));
+    api(`/api/items/${item.id}/buyers`).then(setBuyers).catch(() => setBuyers(null));
   }, [item.id]);
 
   const findBuyers = async () => {
@@ -87,6 +92,32 @@ function ItemDetail({ item, config, onBack, onChanged }) {
       body: JSON.stringify({ negotiated_price: value }),
     });
     onChanged();
+  };
+
+  const refreshTrend = async () => {
+    setTrendMsg("Checking Google Trends…");
+    try {
+      const res = await api(`/api/items/${item.id}/trend/refresh`, { method: "POST" });
+      setTrendMsg(res.signal.note + " Reload the product to see the updated chance.");
+    } catch (e) {
+      setTrendMsg("Trend check failed: " + e.message);
+    }
+  };
+
+  const addBuyer = async () => {
+    if (!buyerDraft.name.trim()) return;
+    await api(`/api/items/${item.id}/buyers`, {
+      method: "POST",
+      body: JSON.stringify({
+        name: buyerDraft.name.trim(),
+        contact: buyerDraft.contact,
+        max_price: buyerDraft.max_price === "" ? null : Number(buyerDraft.max_price),
+        wants: buyerDraft.wants.split(",").map((w) => w.trim()).filter(Boolean),
+        location: buyerDraft.location,
+      }),
+    });
+    setBuyerDraft({ name: "", contact: "", max_price: "", wants: "", location: "" });
+    setBuyers(await api(`/api/items/${item.id}/buyers`));
   };
 
   const seller = config?.seller || {};
@@ -118,7 +149,33 @@ function ItemDetail({ item, config, onBack, onChanged }) {
         <div><dt>ROI</dt><dd>{item.roi_label === "free" ? "FREE — no money in" : item.roi === null ? "—" : (item.roi * 100).toFixed(0) + "%"}</dd></div>
         <div><dt>Days to return</dt><dd>{item.estimated_days_to_return ?? "—"}</dd></div>
         <div><dt>Gate</dt><dd>{GATE_LABEL[item.gate] || item.gate}</dd></div>
+        {item.probability_pct !== undefined && (
+          <>
+            <div><dt>Chance it sells</dt><dd><b>{item.rating} — {item.probability_pct}%</b></dd></div>
+            <div><dt>Likely profit</dt><dd>{money(item.likely_profit)} <span className="muted">(profit × chance it sells)</span></dd></div>
+            <div><dt>Lowest buyer price that breaks even</dt><dd>{money(item.break_even_buyer_price)}</dd></div>
+          </>
+        )}
       </dl>
+      {item.sales_profile && (
+        <div>
+          <h3>Typical buyer for this</h3>
+          <p className="concierge">🤝 {item.sales_profile.label}</p>
+          <p className="muted">
+            {item.sales_profile.band_low !== null && <>Buyers usually pay {money(item.sales_profile.band_low)}–{money(item.sales_profile.band_high)}. </>}
+            {item.sales_profile.best_source && <>Sells best on {item.sales_profile.best_source}. </>}
+            {item.sales_profile.trend_pct !== null && item.sales_profile.trend_pct !== undefined && (
+              <>Prices {item.sales_profile.trend_pct >= 0 ? "rising" : "falling"} {(Math.abs(item.sales_profile.trend_pct) * 100).toFixed(1)}% in recorded sales.</>
+            )}
+          </p>
+          <ul className="sales">
+            {(item.indicators || []).map((line, i) => <li key={i}>{line}</li>)}
+          </ul>
+          <button className="btn" onClick={refreshTrend}>Check Google Trends for this</button>
+          {trendMsg && <p className="muted">{trendMsg}</p>}
+          <p className="muted">Google Trends has no official free API and rate-limits — if it cannot answer, the chance uses your recorded sales only. Trend data is never faked.</p>
+        </div>
+      )}
       {item.notes && <p className="muted">{item.notes}</p>}
 
       <h3>Negotiate — profit priority</h3>
@@ -158,13 +215,33 @@ function ItemDetail({ item, config, onBack, onChanged }) {
       <button className="btn primary" onClick={findBuyers}>Find buyers for this item</button>
       {finding && <p className="muted">{finding}</p>}
       <p className="muted">V1 records the buyer search. Live buyer wiring is V2 — no marketplace API is called yet.</p>
-      {buyers.length > 0 && (
-        <ul>
-          {buyers.map((b) => (
-            <li key={b.id}><b>{b.name}</b> — {b.contact} ({b.source})</li>
+      <p className="muted">
+        Anyone above the break-even buyer price ({money(buyers?.break_even_buyer_price)})
+        pays more than purchase price + fees — you keep the difference.
+      </p>
+      {buyers?.buyers?.length > 0 ? (
+        <div className="cards">
+          {buyers.buyers.map((b) => (
+            <div className="buyer-card" key={b.id}>
+              <div className="card-top"><b>👤 {b.name}</b><span className="card-sub">{b.rating} — {b.probability_pct}%</span></div>
+              <p className="card-sub">{b.contact}{b.location ? " · " + b.location : ""}{b.wants?.length ? " · wants " + b.wants.join(", ") : ""}</p>
+              <p>Top price <b>{money(b.max_price)}</b> → you keep{" "}
+                <b className={b.spread_if_top_price > 0 ? "good" : "error"}>{money(b.spread_if_top_price)}</b>
+              </p>
+              <p className="card-sub">{b.match_label}.</p>
+            </div>
           ))}
-        </ul>
+        </div>
+      ) : (
+        <p className="muted">No buyers recorded yet — add a real buyer below with the top price they will pay.</p>
       )}
+      <h4>Add a buyer</h4>
+      <label>Name<input value={buyerDraft.name} onChange={(e) => setBuyerDraft({ ...buyerDraft, name: e.target.value })} /></label>
+      <label>Contact<input value={buyerDraft.contact} onChange={(e) => setBuyerDraft({ ...buyerDraft, contact: e.target.value })} /></label>
+      <label>Top price they will pay ($)<input type="number" inputMode="decimal" value={buyerDraft.max_price} onChange={(e) => setBuyerDraft({ ...buyerDraft, max_price: e.target.value })} /></label>
+      <label>What they want (comma separated)<input value={buyerDraft.wants} onChange={(e) => setBuyerDraft({ ...buyerDraft, wants: e.target.value })} placeholder={item.category || "Furniture"} /></label>
+      <label>Where they are<input value={buyerDraft.location} onChange={(e) => setBuyerDraft({ ...buyerDraft, location: e.target.value })} placeholder={item.location || "Queens, NY"} /></label>
+      <button className="btn primary" onClick={addBuyer}>Save buyer</button>
 
       <h3>About the seller</h3>
       <p>Buyers can check this seller is legit:</p>
@@ -182,6 +259,34 @@ function ItemDetail({ item, config, onBack, onChanged }) {
 function ConfigView({ config, onSaved }) {
   const [draft, setDraft] = useState(null);
   const [saved, setSaved] = useState("");
+  const [adminToken, setAdminToken] = useState("");
+  const [ledgerMsg, setLedgerMsg] = useState("");
+  const [moneyOut, setMoneyOut] = useState({ amount: "", reason: "" });
+  const adminApi = async (path, opts) => {
+    const res = await fetch(path, {
+      headers: { "Content-Type": "application/json", "X-DeoShop-Admin": adminToken },
+      ...(opts || {}),
+    });
+    if (!res.ok) throw new Error(await res.text());
+    return res.json();
+  };
+  const checkLedger = async () => {
+    try {
+      const v = await adminApi("/api/admin/audit/verify");
+      setLedgerMsg(v.ok ? `Money ledger checks out — ${v.entries} entries, chain intact.`
+                         : `Ledger problem at entry ${v.broken_at_seq}.`);
+    } catch (e) { setLedgerMsg("Admin only: " + e.message); }
+  };
+  const recordMoneyOut = async () => {
+    try {
+      await adminApi("/api/admin/money-out", {
+        method: "POST",
+        body: JSON.stringify({ amount: Number(moneyOut.amount), reason: moneyOut.reason }),
+      });
+      setMoneyOut({ amount: "", reason: "" });
+      setLedgerMsg("Money out recorded in the ledger.");
+    } catch (e) { setLedgerMsg("Could not record: " + e.message); }
+  };
   useEffect(() => {
     if (config) setDraft(JSON.parse(JSON.stringify(config)));
   }, [config]);
@@ -221,195 +326,97 @@ function ConfigView({ config, onSaved }) {
       <label>Website<input value={draft.seller.website || ""} onChange={(e) => setSeller("website", e.target.value)} /></label>
       <button className="btn primary" onClick={save}>Save config</button>
       {saved && <p className="good">{saved}</p>}
+      <h3>Money ledger — admin only</h3>
+      <p className="muted">Every product, buyer, and money move is written to an append-only ledger that cannot be edited. Money out needs your admin token (in your local .env).</p>
+      <label>Admin token<input type="password" value={adminToken} onChange={(e) => setAdminToken(e.target.value)} /></label>
+      <div className="row">
+        <button className="btn" onClick={checkLedger}>Check the ledger</button>
+      </div>
+      <label>Money out ($)<input type="number" inputMode="decimal" value={moneyOut.amount} onChange={(e) => setMoneyOut({ ...moneyOut, amount: e.target.value })} /></label>
+      <label>Why<input value={moneyOut.reason} onChange={(e) => setMoneyOut({ ...moneyOut, reason: e.target.value })} placeholder="Buyer refund" /></label>
+      <button className="btn primary" onClick={recordMoneyOut}>Record money out</button>
+      {ledgerMsg && <p className="muted">{ledgerMsg}</p>}
     </div>
   );
 }
 
 
-/* --- Flip property dashboard (2026-12-18) ---
-   Start with the purchase price. Find buyers who pay more than
-   all-in cost. Keep the difference. Plain words, big numbers. */
+/* --- Retail home dashboard (Deo correction 2026-12-18) ---
+   DeoShop is retail online products, not real estate. Home is the
+   ConciergeShopper loop: free products first, profit after sale,
+   Hustle Concierge ranking. Plain words, big numbers. */
 
-const bigMoney = (n) =>
-  n === null || n === undefined ? "—" : "$" + Math.round(Number(n)).toLocaleString();
-const pct = (n) => (n === null || n === undefined ? "—" : (n * 100).toFixed(1) + "%");
-
-function FlipCard({ prop, onOpen }) {
-  const f = prop.flip;
-  const r = prop.rental;
+function RetailDashboard({ dash, onOpen, onAdd }) {
+  if (!dash) return <p className="muted">Loading your shop…</p>;
+  const c = dash.counts;
+  const t = dash.totals;
   return (
-    <button className="card flip-card" onClick={() => onOpen(prop)}>
-      <span className="card-body">
-        <span className="card-top">
-          <span className="card-title">🏠 {prop.address}</span>
-          {prop.seed && <span className="demo-tag">SAMPLE</span>}
-        </span>
-        <span className="card-sub">
-          {prop.kind === "rental" ? "Rental" : prop.kind === "both" ? "Flip or rent" : "Flip"}
-          {prop.area ? " · " + prop.area : ""}
-        </span>
-        <span className="flip-steps">
-          <span>1. Pay <b>{bigMoney(f.purchase_price)}</b></span>
-          <span>2. All-in <b>{bigMoney(f.all_in_cost)}</b></span>
-          <span>3. Buyer pays <b>{bigMoney(f.target_buyer_price)}</b></span>
-        </span>
-        <span className="card-hero">
-          <span className="card-amounts">
-            <span>Return {pct(f.roi)} in {f.hold_months} mo</span>
-            {r.cash_left_monthly !== null && (
-              <span>Rent leaves <b>{bigMoney(r.cash_left_monthly)}/mo</b></span>
-            )}
-          </span>
-          <span className={"card-profit" + (f.difference_kept > 0 ? " good" : "")}>
-            {bigMoney(f.difference_kept)}
-            <span className="card-profit-label">You keep</span>
-          </span>
-        </span>
-        <span className="card-foot">
-          <span className="card-sub">{f.verdict}</span>
-          <span className="gate">Tap for buyers →</span>
-        </span>
-      </span>
-    </button>
-  );
-}
-
-function PropertyDetail({ prop, onBack, onChanged }) {
-  const [match, setMatch] = useState(null);
-  const [lookup, setLookup] = useState(null);
-  const [busy, setBusy] = useState("");
-  const f = prop.flip;
-  const r = prop.rental;
-  useEffect(() => {
-    api(`/api/properties/${prop.id}/buyers`).then(setMatch).catch(() => setMatch(null));
-  }, [prop.id]);
-
-  const runLookup = async () => {
-    setBusy("Checking free public records…");
-    try {
-      setLookup(await api("/api/flip/lookup", {
-        method: "POST",
-        body: JSON.stringify({ address: prop.address.replace(/^SAMPLE — /, "") }),
-      }));
-      setBusy("");
-    } catch (e) {
-      setBusy("Lookup failed: " + e.message);
-    }
-  };
-
-  return (
-    <div className="detail-card">
-      <button className="btn" onClick={onBack}>← Back to dashboard</button>
-      <h2>🏠 {prop.address}</h2>
-      {prop.seed && <p className="demo-tag">SAMPLE property — not a real listing. Add your own to replace it.</p>}
-      <p className="concierge">🤝 {prop.concierge_line}</p>
-
-      <h3>The flip math</h3>
-      <dl className="meta">
-        <div><dt>1. Purchase price</dt><dd><b>{bigMoney(f.purchase_price)}</b></dd></div>
-        <div><dt>Closing costs to buy</dt><dd>{bigMoney(f.closing_costs_buy)}</dd></div>
-        <div><dt>Repairs</dt><dd>{bigMoney(f.repairs)}</dd></div>
-        <div><dt>Holding costs ({f.hold_months} months)</dt><dd>{bigMoney(f.carrying_total)}</dd></div>
-        <div><dt>Cash in</dt><dd>{bigMoney(f.cash_in)}</dd></div>
-        <div><dt>Selling fees ({pct(f.sell_fee_rate)})</dt><dd>{bigMoney(f.sell_fees)}</dd></div>
-        <div><dt>All-in cost</dt><dd><b>{bigMoney(f.all_in_cost)}</b></dd></div>
-        <div><dt>Buyer pays</dt><dd><b>{bigMoney(f.target_buyer_price)}</b></dd></div>
-        <div><dt>You keep the difference</dt><dd><b className="good">{bigMoney(f.difference_kept)}</b></dd></div>
-        <div><dt>Return on cash in</dt><dd>{pct(f.roi)} in {f.hold_months} months ({pct(f.roi_annualised)} a year)</dd></div>
-        <div><dt>Lowest buyer price that breaks even</dt><dd>{bigMoney(f.break_even_buyer_price)}</dd></div>
-        <div><dt>Most you can pay and still keep {bigMoney(f.target_profit)}</dt><dd>{bigMoney(f.max_purchase_for_target)}</dd></div>
-        <div><dt>Verdict</dt><dd>{f.verdict}</dd></div>
-      </dl>
-
-      <h3>If you rent it instead</h3>
-      {r.monthly_rent === null ? (
-        <p className="muted">No rent number yet — add one to see the rental angle.</p>
-      ) : (
-        <dl className="meta">
-          <div><dt>Rent in</dt><dd>{bigMoney(r.monthly_rent)}/mo</dd></div>
-          <div><dt>Costs out</dt><dd>{bigMoney(r.monthly_expenses)}/mo</dd></div>
-          <div><dt>Cash left</dt><dd><b className="good">{bigMoney(r.cash_left_monthly)}/mo</b> ({bigMoney(r.cash_left_yearly)}/yr)</dd></div>
-          <div><dt>Yearly return on cash in</dt><dd>{pct(r.yield_on_cash_in)}</dd></div>
-          <div><dt>Verdict</dt><dd>{r.verdict}</dd></div>
-        </dl>
-      )}
-
-      <h3>Buyers who will pay more</h3>
+    <div>
+      <h2>Your shop</h2>
+      <p className="concierge">🤝 {dash.rule}</p>
+      <div className="stat-grid">
+        <div className="stat"><b>{c.items}</b><span>Products</span></div>
+        <div className="stat"><b>{c.free_items}</b><span>Free to get</span></div>
+        <div className="stat"><b>{money(t.likely_profit)}</b><span>Likely profit</span></div>
+        <div className="stat"><b>{money(t.buy_in_total)}</b><span>Money in</span></div>
+      </div>
       <p className="muted">
-        Break-even buyer price is {bigMoney(match?.break_even_buyer_price)}. Anyone above
-        it pays more than all-in — you keep the difference.
+        1. Find a free or cheap product. 2. Price it just below what it sold for before.
+        3. Find a buyer who pays more and keep the difference. Profit if everything sells is {money(t.profit_potential)}, if everything sells, weighted by each product's chance.
+        Tap a product for its numbers, typical buyer, and buyers ranked by what you keep.
       </p>
-      {match === null ? <p className="muted">Loading buyers…</p> : (
-        <div className="cards">
-          {match.buyers.map((b) => (
-            <div className="buyer-card" key={b.id}>
-              <div className="card-top">
-                <b>👤 {b.name}</b>
-                {b.seed && <span className="demo-tag">SAMPLE</span>}
-              </div>
-              <p className="card-sub">{b.kind || "buyer"}{b.areas?.length ? " · " + b.areas.join(", ") : " · any area"}</p>
-              <p>Top price <b>{bigMoney(b.max_price)}</b> → you keep{" "}
-                <b className={b.spread_if_top_price > 0 ? "good" : "error"}>{bigMoney(b.spread_if_top_price)}</b>
-              </p>
-              <p className="card-sub">{b.match_label}. {b.proof}</p>
-            </div>
-          ))}
-          {match.buyers.length === 0 && <p className="muted">No buyers recorded yet. Add real buyers in the Buyers tab.</p>}
-        </div>
+      {c.demo_items > 0 && (
+        <p className="muted">{c.demo_items} DEMO products shown so you can see the math — add your own finds and delete the demos.</p>
       )}
-      <p className="muted">{match?.note}</p>
-
-      <h3>Free public records check</h3>
-      <button className="btn primary" onClick={runLookup}>Check this address (free)</button>
-      {busy && <p className="muted">{busy}</p>}
-      {lookup && (
+      <div className="cards">
+        {dash.items.map((it) => <ItemCard key={it.id} item={it} onOpen={onOpen} />)}
+      </div>
+      {dash.items.length === 0 && (
         <div>
-          {Object.entries(lookup.sources).map(([name, s]) => (
-            <p key={name} className="card-sub">
-              <b>{name.replaceAll("_", " ")}</b>: {s.status}
-              {s.display_name ? " — " + s.display_name : ""}
-              {s.matched_address ? " — " + s.matched_address : ""}
-              {s.rows?.length ? " — " + s.rows.map((x) => `${x.address} (${x.borough}), built ${x.yearbuilt || "?"}, assessed ${bigMoney(x.assesstot)}`).join("; ") : ""}
-              {s.error ? " — " + s.error : ""}
-            </p>
-          ))}
-          <p className="muted">{lookup.note}</p>
+          <p className="muted">No products yet. Add your first find — free is best.</p>
+          <button className="btn primary" onClick={onAdd}>Add a product</button>
         </div>
       )}
-      {prop.notes && <p className="muted">{prop.notes}</p>}
     </div>
   );
 }
 
-const EMPTY_PROP = {
-  address: "", area: "", kind: "flip", purchase_price: "", closing_costs_buy: "",
-  repairs: "", carrying_monthly: "", hold_months: 6, target_buyer_price: "",
-  monthly_rent: "", monthly_expenses: "", target_profit: 50000,
+const EMPTY_ITEM = {
+  title: "", category: "", condition: "", location: "", source: "",
+  buy_in: "", requested_price: "", market_max: "",
+  estimated_days_to_return: "", photo_url: "", notes: "",
 };
 
-function AddProperty({ onSaved }) {
-  const [draft, setDraft] = useState(EMPTY_PROP);
-  const [preview, setPreview] = useState(null);
+function AddProduct({ onSaved }) {
+  const [draft, setDraft] = useState(EMPTY_ITEM);
   const [msg, setMsg] = useState("");
   const set = (k, v) => setDraft({ ...draft, [k]: v });
-  const payload = () => {
-    const out = { ...draft };
-    for (const k of ["purchase_price", "closing_costs_buy", "repairs", "carrying_monthly",
-      "hold_months", "target_buyer_price", "monthly_rent", "monthly_expenses", "target_profit"]) {
-      out[k] = draft[k] === "" ? null : Number(draft[k]);
-    }
-    out.purchase_price = out.purchase_price ?? 0;
-    return out;
-  };
-  const calc = async () => {
-    try { setPreview(await api("/api/flip/calc", { method: "POST", body: JSON.stringify(payload()) })); }
-    catch (e) { setMsg("Check the numbers: " + e.message); }
-  };
+  const num = (v) => (v === "" ? null : Number(v));
   const save = async () => {
-    if (!draft.address.trim()) { setMsg("Type the address first."); return; }
-    await api("/api/properties", { method: "POST", body: JSON.stringify(payload()) });
-    setDraft(EMPTY_PROP); setPreview(null); setMsg("Saved to the dashboard.");
-    onSaved();
+    if (!draft.title.trim()) { setMsg("Type what the product is first."); return; }
+    try {
+      await api("/api/items", {
+        method: "POST",
+        body: JSON.stringify({
+          title: draft.title.trim(),
+          category: draft.category,
+          condition: draft.condition,
+          location: draft.location,
+          source: draft.source,
+          buy_in: num(draft.buy_in) ?? 0,
+          requested_price: num(draft.requested_price),
+          market_max: num(draft.market_max),
+          estimated_days_to_return: num(draft.estimated_days_to_return),
+          photos: draft.photo_url.trim() ? [draft.photo_url.trim()] : [],
+          notes: draft.notes,
+        }),
+      });
+      setDraft(EMPTY_ITEM);
+      setMsg("Saved — see it on Your shop, ranked by the Hustle Concierge.");
+      onSaved();
+    } catch (e) {
+      setMsg("Could not save: " + e.message);
+    }
   };
   const field = (label, key, hint) => (
     <label>{label}{hint ? <span className="muted"> — {hint}</span> : null}
@@ -418,194 +425,85 @@ function AddProperty({ onSaved }) {
   );
   return (
     <div>
-      <h2>Add a property</h2>
-      <p className="muted">Start with the purchase price. Then what a buyer will pay. The difference is yours.</p>
-      <label>Address<input value={draft.address} onChange={(e) => set("address", e.target.value)} placeholder="123 Example St, Hollis, NY" /></label>
-      <label>Area<input value={draft.area} onChange={(e) => set("area", e.target.value)} placeholder="Hollis" /></label>
-      <label>Plan
-        <select value={draft.kind} onChange={(e) => set("kind", e.target.value)}>
-          <option value="flip">Flip it</option>
-          <option value="rental">Rent it</option>
-          <option value="both">Flip or rent</option>
-        </select>
-      </label>
-      {field("1. Purchase price ($)", "purchase_price", "what you pay")}
-      {field("Closing costs to buy ($)", "closing_costs_buy")}
-      {field("Repairs ($)", "repairs")}
-      {field("Holding costs per month ($)", "carrying_monthly", "tax, insurance, utilities")}
-      {field("Months until sold", "hold_months")}
-      {field("2. Buyer will pay ($)", "target_buyer_price", "find buyers above all-in")}
-      {field("Or rent it for ($/month)", "monthly_rent")}
-      {field("Rental costs ($/month)", "monthly_expenses")}
-      {field("Profit you want to keep ($)", "target_profit")}
-      <div className="row">
-        <button className="btn" onClick={calc}>Show me the math</button>
-        <button className="btn primary" onClick={save}>Save property</button>
-      </div>
+      <h2>Add a product</h2>
+      <p className="muted">Free or cheap in, sold for more. The shop works out the profit for you.</p>
+      <label>What is it?<input value={draft.title} onChange={(e) => set("title", e.target.value)} placeholder="Wooden bookshelf" /></label>
+      <label>Category<input value={draft.category} onChange={(e) => set("category", e.target.value)} placeholder="Furniture" /></label>
+      <label>Condition<input value={draft.condition} onChange={(e) => set("condition", e.target.value)} placeholder="Good, one scuff" /></label>
+      <label>Where is it?<input value={draft.location} onChange={(e) => set("location", e.target.value)} placeholder="Queens, NY" /></label>
+      <label>Found on<input value={draft.source} onChange={(e) => set("source", e.target.value)} placeholder="Craigslist free section" /></label>
+      {field("You pay to get it ($)", "buy_in", "0 if it is free — free is optimum")}
+      {field("Price you want ($)", "requested_price")}
+      {field("Most it sold for before ($)", "market_max", "from sold listings, not asking prices")}
+      {field("Days until the money is back", "estimated_days_to_return")}
+      <label>Photo link<input value={draft.photo_url} onChange={(e) => set("photo_url", e.target.value)} placeholder="https://…" /></label>
+      <label>Notes<input value={draft.notes} onChange={(e) => set("notes", e.target.value)} /></label>
+      <button className="btn primary" onClick={save}>Save product</button>
       {msg && <p className="muted">{msg}</p>}
-      {preview && (
-        <div className="buyer-card">
-          <p className="concierge">🤝 {preview.concierge_line}</p>
-          <p>All-in <b>{bigMoney(preview.flip.all_in_cost)}</b> · You keep{" "}
-            <b className="good">{bigMoney(preview.flip.difference_kept)}</b> ·{" "}
-            {preview.flip.verdict}</p>
-          <p className="card-sub">Break-even buyer price {bigMoney(preview.flip.break_even_buyer_price)} ·
-            most you can pay and still keep {bigMoney(preview.flip.target_profit)}: {bigMoney(preview.flip.max_purchase_for_target)}</p>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function BuyersView({ buyers, onChanged }) {
-  const [draft, setDraft] = useState({ name: "", contact: "", max_price: "", areas: "", kind: "", proof: "" });
-  const set = (k, v) => setDraft({ ...draft, [k]: v });
-  const save = async () => {
-    if (!draft.name.trim()) return;
-    await api("/api/property-buyers", {
-      method: "POST",
-      body: JSON.stringify({
-        ...draft,
-        max_price: draft.max_price === "" ? null : Number(draft.max_price),
-        areas: draft.areas.split(",").map((a) => a.trim()).filter(Boolean),
-      }),
-    });
-    setDraft({ name: "", contact: "", max_price: "", areas: "", kind: "", proof: "" });
-    onChanged();
-  };
-  return (
-    <div>
-      <h2>Buyers</h2>
-      <p className="muted">Real buyers you found, with the top price each will pay. The dashboard matches them to every property — anyone above break-even pays more, and you keep the difference.</p>
-      <div className="cards">
-        {buyers.map((b) => (
-          <div className="buyer-card" key={b.id}>
-            <div className="card-top"><b>👤 {b.name}</b>{b.seed && <span className="demo-tag">SAMPLE</span>}</div>
-            <p className="card-sub">{b.kind || "buyer"} · {b.areas?.length ? b.areas.join(", ") : "any area"} · {b.contact}</p>
-            <p>Top price <b>{bigMoney(b.max_price)}</b></p>
-            <p className="card-sub">{b.proof}</p>
-          </div>
-        ))}
-        {buyers.length === 0 && <p className="muted">No buyers yet — add your first below.</p>}
-      </div>
-      <h3>Add a buyer</h3>
-      <label>Name<input value={draft.name} onChange={(e) => set("name", e.target.value)} /></label>
-      <label>Contact<input value={draft.contact} onChange={(e) => set("contact", e.target.value)} /></label>
-      <label>Top price they will pay ($)<input type="number" inputMode="decimal" value={draft.max_price} onChange={(e) => set("max_price", e.target.value)} /></label>
-      <label>Areas they want (comma separated)<input value={draft.areas} onChange={(e) => set("areas", e.target.value)} placeholder="Hollis, Jamaica" /></label>
-      <label>Kind of buyer<input value={draft.kind} onChange={(e) => set("kind", e.target.value)} placeholder="cash investor, landlord, home buyer" /></label>
-      <label>Proof of money<input value={draft.proof} onChange={(e) => set("proof", e.target.value)} placeholder="proof of funds / pre-approval" /></label>
-      <button className="btn primary" onClick={save}>Save buyer</button>
-    </div>
-  );
-}
-
-function FlipDashboard({ dash, apis, onOpen }) {
-  if (!dash) return <p className="muted">Loading dashboard…</p>;
-  const c = dash.counts;
-  const t = dash.totals;
-  return (
-    <div>
-      <h2>Flip dashboard</h2>
-      <p className="concierge">🤝 {dash.rule}</p>
-      <div className="stat-grid">
-        <div className="stat"><b>{c.properties}</b><span>Properties</span></div>
-        <div className="stat"><b>{c.buyers}</b><span>Buyers</span></div>
-        <div className="stat"><b>{bigMoney(t.difference_kept_all)}</b><span>Total you keep</span></div>
-        <div className="stat"><b>{bigMoney(t.rent_cash_left_monthly_all)}/mo</b><span>Rent cash left</span></div>
-      </div>
-      {c.sample_properties > 0 && (
-        <p className="muted">{c.sample_properties} SAMPLE properties shown so you can see the math — add your own and delete the samples.</p>
-      )}
-      <div className="cards">
-        {dash.properties.map((p) => <FlipCard key={p.id} prop={p} onOpen={onOpen} />)}
-      </div>
-      {dash.properties.length === 0 && <p className="muted">No properties yet. Add your first in the Add tab — start with the purchase price.</p>}
-      <h3>Free data sources</h3>
-      <div className="cards">
-        {(apis?.apis || []).map((a) => (
-          <div className="buyer-card" key={a.name}>
-            <div className="card-top"><b>{a.ready ? "✅" : "🔑"} {a.name}</b></div>
-            <p className="card-sub">{a.gives}</p>
-            <p className="card-sub">{a.cost} · {a.limit}</p>
-            <p className={a.ready ? "good" : "muted"}>{a.status}</p>
-          </div>
-        ))}
-      </div>
-      <p className="muted">{apis?.note}</p>
     </div>
   );
 }
 
 export default function App() {
-  const [tab, setTab] = useState("flip");
+  const [tab, setTab] = useState("home");
   const [items, setItems] = useState([]);
   const [hustle, setHustle] = useState(null);
   const [config, setConfig] = useState(null);
   const [open, setOpen] = useState(null);
   const [dash, setDash] = useState(null);
-  const [apis, setApis] = useState(null);
-  const [propBuyers, setPropBuyers] = useState([]);
-  const [openProp, setOpenProp] = useState(null);
   const [health, setHealth] = useState(null);
   const [error, setError] = useState("");
 
   const refresh = async () => {
     try {
       setHealth(await api("/api/health"));
+      setDash(await api("/api/dashboard"));
       setItems(await api("/api/items"));
       setHustle(await api("/api/hustle"));
       setConfig(await api("/api/config"));
-      setDash(await api("/api/flip/dashboard"));
-      setApis(await api("/api/flip/apis"));
-      setPropBuyers(await api("/api/property-buyers"));
       setError("");
     } catch (e) {
       setError("Backend not answering: " + e.message);
     }
   };
   useEffect(() => { refresh(); }, []);
-  // Deep links: ?tab=buyers, ?property=<id> opens that property.
+  // Deep links: ?tab=find, ?item=<id> opens that product.
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
     if (q.get("tab")) setTab(q.get("tab"));
-    const pid = q.get("property");
-    if (pid && dash) {
-      const found = dash.properties.find((x) => x.id === pid);
-      if (found) setOpenProp(found);
+    const iid = q.get("item");
+    if (iid && dash) {
+      const found = dash.items.find((x) => x.id === iid);
+      if (found) setOpen(found);
     }
   }, [dash]);
 
   const openItem = (item) => setOpen(item);
   const closeAndRefresh = async () => { setOpen(null); await refresh(); };
+  const go = (next) => { setTab(next); setOpen(null); };
 
   return (
     <div className="app">
       <header>
         <h1>DeoShop</h1>
-        <p className="tagline">Flip property dashboard — pay, find a buyer who pays more, keep the difference. Rentals too.</p>
+        <p className="tagline">Retail online products — find it free or cheap, sell it for more, keep the profit.</p>
         {health && <p className="muted">Backend: {health.app} {health.version}</p>}
         {error && <p className="error">{error}</p>}
       </header>
       <nav className="tabs">
-        <button className={tab === "flip" ? "active" : ""} onClick={() => { setTab("flip"); setOpen(null); setOpenProp(null); }}>🏠 Flip</button>
-        <button className={tab === "add" ? "active" : ""} onClick={() => { setTab("add"); setOpen(null); setOpenProp(null); }}>➕ Add</button>
-        <button className={tab === "buyers" ? "active" : ""} onClick={() => { setTab("buyers"); setOpen(null); setOpenProp(null); }}>👥 Buyers</button>
-        <button className={tab === "find" ? "active" : ""} onClick={() => { setTab("find"); setOpen(null); setOpenProp(null); }}>Find</button>
-        <button className={tab === "hustle" ? "active" : ""} onClick={() => { setTab("hustle"); setOpen(null); }}>Hustle</button>
-        <button className={tab === "config" ? "active" : ""} onClick={() => { setTab("config"); setOpen(null); }}>Config</button>
+        <button className={tab === "home" ? "active" : ""} onClick={() => go("home")}>🛍️ Your shop</button>
+        <button className={tab === "find" ? "active" : ""} onClick={() => go("find")}>Find</button>
+        <button className={tab === "add" ? "active" : ""} onClick={() => go("add")}>➕ Add</button>
+        <button className={tab === "hustle" ? "active" : ""} onClick={() => go("hustle")}>Hustle</button>
+        <button className={tab === "config" ? "active" : ""} onClick={() => go("config")}>Config</button>
       </nav>
       <main>
-        {openProp ? (
-          <PropertyDetail prop={openProp} onBack={() => setOpenProp(null)} onChanged={refresh} />
-        ) : tab === "flip" ? (
-          <FlipDashboard dash={dash} apis={apis} onOpen={setOpenProp} />
-        ) : tab === "add" ? (
-          <AddProperty onSaved={refresh} />
-        ) : tab === "buyers" ? (
-          <BuyersView buyers={propBuyers} onChanged={refresh} />
-        ) : open ? (
+        {open ? (
           <ItemDetail item={open} config={config} onBack={() => setOpen(null)} onChanged={closeAndRefresh} />
+        ) : tab === "home" ? (
+          <RetailDashboard dash={dash} onOpen={openItem} onAdd={() => go("add")} />
+        ) : tab === "add" ? (
+          <AddProduct onSaved={refresh} />
         ) : tab === "config" ? (
           <ConfigView config={config} onSaved={refresh} />
         ) : tab === "hustle" ? (
@@ -618,12 +516,12 @@ export default function App() {
           </div>
         ) : (
           <div>
-            <h2>Find — items</h2>
-            <p className="muted">Free items first, then highest profit. Demo items are labelled — replace them with your own finds.</p>
+            <h2>Find — products</h2>
+            <p className="muted">Free products first, then highest profit. Demo products are labelled — replace them with your own finds.</p>
             <div className="cards">
               {items.map((it) => <ItemCard key={it.id} item={it} onOpen={openItem} />)}
             </div>
-            {items.length === 0 && <p className="muted">No items yet. Add your first find.</p>}
+            {items.length === 0 && <p className="muted">No products yet. Add your first find in the Add tab.</p>}
           </div>
         )}
       </main>
