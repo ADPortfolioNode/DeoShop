@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
 from . import pricing
@@ -129,6 +130,10 @@ def add_item(data: dict) -> dict:
     item.setdefault("comps", [])
     item.setdefault("buy_in", 0)
     item.setdefault("seed", False)
+    item.setdefault("description", "")
+    item.setdefault("tags", [])
+    item.setdefault("meta", {})
+    item.setdefault("created_at", datetime.now(timezone.utc).isoformat())
     items.append(item)
     save_items(items)
     return item
