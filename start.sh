@@ -19,8 +19,9 @@
 #
 # Run from the deoshop folder in Git Bash.
 # Backend :5009, frontend :3009 (Vite dev, proxies /api). If a port is held
-# by another app, it bumps to 5010..5019 / 3010..3019 and the stack still
-# starts; a stale DeoShop server is stopped instead and the port is kept.
+# by another app, it bumps +1 (up to +50) and the stack still starts; a
+# stale DeoShop server is stopped instead and the port is kept. Another
+# app is never stopped to free a port.
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -106,16 +107,40 @@ find_python() {
     return 1
 }
 
+# Port probe: NEVER hardcode `python3`. On Windows Git Bash, `python3`
+# is usually the Microsoft Store stub — it cannot run code, so every
+# port read as "busy" and startup died with "no free backend port"
+# even on a free machine (Deo, 2026-12-18). Use a Python proven to run
+# (venv first, then find_python's import test), else a PowerShell
+# TcpListener bind test on Windows. If no probe works, that is a plain
+# "could not test ports" error — never reported as ports being busy.
+PROBE_PY=()
+PROBE_MODE=""
+resolve_probe() {
+    [ -n "${PROBE_MODE}" ] && return 0
+    local venv_py; venv_py="$(find_venv_python)"
+    if [ -n "${venv_py}" ] && "${venv_py}" -c "import sys" >/dev/null 2>&1; then
+        PROBE_PY=("${venv_py}"); PROBE_MODE="python"; return 0
+    fi
+    if find_python; then PROBE_PY=("${PY_CMD[@]}"); PROBE_MODE="python"; return 0; fi
+    if command -v powershell.exe >/dev/null 2>&1; then PROBE_MODE="powershell"; return 0; fi
+    if command -v pwsh >/dev/null 2>&1; then PROBE_MODE="pwsh"; return 0; fi
+    return 1
+}
+
 port_free() {
     # Bind 0.0.0.0, not 127.0.0.1: a holder on any interface (a Docker
     # 0.0.0.0 host mapping, a LAN IP) holds the port for us too, and a
-    # 127.0.0.1-only test misses it. Set SO_REUSEADDR like a real server:
-    # without it, a TIME_WAIT remnant from a stopped server's health
-    # checks reads as "held" for up to a minute after the port is free.
-    python3 - "$1" <<'PYEOF' 2>/dev/null
+    # 127.0.0.1-only test misses it. SO_REUSEADDR only off Windows:
+    # there it lets a second bind succeed over a live holder (false
+    # "free"); on POSIX it stops a TIME_WAIT remnant reading as held.
+    resolve_probe || return 2
+    if [ "${PROBE_MODE}" = "python" ]; then
+        "${PROBE_PY[@]}" - "$1" <<'PYEOF' 2>/dev/null
 import socket, sys
 s = socket.socket()
-s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+if sys.platform != "win32":
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 try:
     s.bind(("0.0.0.0", int(sys.argv[1])))
     sys.exit(0)
@@ -124,13 +149,27 @@ except OSError:
 finally:
     s.close()
 PYEOF
+        return $?
+    fi
+    local ps="powershell.exe"; [ "${PROBE_MODE}" = "pwsh" ] && ps="pwsh"
+    "${ps}" -NoProfile -NonInteractive -Command \
+        "try { \$l=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Any,$1); \$l.Start(); \$l.Stop(); exit 0 } catch { exit 1 }" \
+        >/dev/null 2>&1
+}
+
+# Prove the probe itself works (bind an ephemeral port) before trusting
+# a single "busy" answer from it.
+probe_self_test() {
+    resolve_probe || return 1
+    port_free 0
 }
 
 # Resolve one host port: keep the base port when free, otherwise bump +1
-# up to 10 times. Never stops another app's process to free a port.
+# up to 50 times. Never stops another app's process to free a port.
+PORT_WALK=50
 resolve_port() {
     local p=$1 tries=0
-    while [ $tries -lt 10 ]; do
+    while [ $tries -lt ${PORT_WALK} ]; do
         if port_free "$p"; then echo "$p"; return 0; fi
         p=$((p + 1)); tries=$((tries + 1))
     done
@@ -174,7 +213,13 @@ report_port() {
 }
 
 docker_works() {
-    command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1 && docker info >/dev/null 2>&1
+    # Bounded: Docker Desktop stopped/still-starting must not hang here.
+    command -v docker >/dev/null 2>&1 || return 1
+    if command -v timeout >/dev/null 2>&1; then
+        timeout 15 docker compose version >/dev/null 2>&1 && timeout 15 docker info >/dev/null 2>&1
+    else
+        docker compose version >/dev/null 2>&1 && docker info >/dev/null 2>&1
+    fi
 }
 
 # --- Decide mode ---
@@ -252,8 +297,29 @@ while [ $tries -lt 10 ]; do
     sleep 0.5; tries=$((tries + 1))
 done
 
-BE_PORT="$(resolve_port "${BASE_BE_PORT}")" || { echo "ERROR: no free backend port from ${BASE_BE_PORT} (+10)." >&2; exit 1; }
-FE_PORT="$(resolve_port "${BASE_FE_PORT}")" || { echo "ERROR: no free frontend port from ${BASE_FE_PORT} (+10)." >&2; exit 1; }
+if ! probe_self_test; then
+    echo "ERROR: DeoShop could not test which ports are free on this machine." >&2
+    echo "No working Python or PowerShell was found for the port check." >&2
+    echo "Install Python 3 (python.org, tick 'Add to PATH'), then run ./start.sh --build again." >&2
+    echo "Nothing was stopped; your other apps are untouched." >&2
+    exit 1
+fi
+port_error() {
+    local label="$1" base="$2" holder=""
+    holder="$(port_holder "${base}" 2>/dev/null || true)"
+    echo "ERROR: no free ${label} port from ${base} (+${PORT_WALK})." >&2
+    echo "Every port ${base}..$((base + PORT_WALK - 1)) answered as busy." >&2
+    [ -n "${holder}" ] && echo "Port ${base} holder: ${holder}" >&2
+    echo "Next step: close the app holding those ports, or pick a new base:" >&2
+    echo "  DEOSHOP_BE_PORT=5109 DEOSHOP_FE_PORT=3109 ./start.sh --build" >&2
+    echo "DeoShop never stops another app to free a port." >&2
+    exit 1
+}
+BE_PORT="$(resolve_port "${BASE_BE_PORT}")" || port_error "backend" "${BASE_BE_PORT}"
+FE_PORT="$(resolve_port "${BASE_FE_PORT}")" || port_error "frontend" "${BASE_FE_PORT}"
+if [ "${FE_PORT}" = "${BE_PORT}" ]; then
+    FE_PORT="$(resolve_port $((FE_PORT + 1)))" || port_error "frontend" "${BASE_FE_PORT}"
+fi
 export DEOSHOP_BE_PORT="${BE_PORT}" DEOSHOP_FE_PORT="${FE_PORT}"
 report_port "Backend" "${BASE_BE_PORT}" "${BE_PORT}" "${BE_HELD_BEFORE}"
 report_port "Frontend" "${BASE_FE_PORT}" "${FE_PORT}" "${FE_HELD_BEFORE}"
@@ -286,7 +352,7 @@ fi
 wait_for() {
     local url="$1" timeout="$2" tries=0
     while [ "$tries" -lt "$timeout" ]; do
-        if curl -s -f "$url" >/dev/null 2>&1; then return 0; fi
+        if curl -s -f --connect-timeout 2 --max-time 3 "$url" >/dev/null 2>&1; then return 0; fi
         sleep 1; tries=$((tries + 1))
     done
     return 1
@@ -318,7 +384,7 @@ if command -v curl >/dev/null 2>&1; then
     # every /api call 404s against it — require the app identity.
     paired=""
     for _try in 1 2 3 4 5 6 7 8 9 10; do
-        if curl -s "http://127.0.0.1:${FE_PORT}/api/health" | grep -Eq '"app": ?"DeoShop"'; then paired=1; break; fi
+        if curl -s --connect-timeout 2 --max-time 3 "http://127.0.0.1:${FE_PORT}/api/health" | grep -Eq '"app": ?"DeoShop"'; then paired=1; break; fi
         sleep 1
     done
     if [ -z "${paired}" ]; then
