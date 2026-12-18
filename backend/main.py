@@ -13,7 +13,7 @@ from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from . import audit_ledger, hustle, scoring, sources as source_adapters, store, trends
+from . import audit_ledger, hustle, salepoints, scoring, sources as source_adapters, store, trends
 from .repository import BuyerRepository, ConfigRepository, ItemRepository, SearchRepository
 
 items_repo = ItemRepository()
@@ -21,9 +21,10 @@ buyers_repo = BuyerRepository()
 searches_repo = SearchRepository()
 config_repo = ConfigRepository()
 trend_service = trends.TrendService()
+salepoint_service = salepoints.SalepointService()
 
 APP_NAME = "DeoShop"
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 
 app = FastAPI(title=APP_NAME)
 app.add_middleware(
@@ -126,19 +127,28 @@ def _scored(items: list[dict]) -> list[dict]:
     # Google Trends from cache only — scoring never hits the network.
     signals = {scoring.trend_keyword(i): trend_service.cached_signal(scoring.trend_keyword(i))
                for i in items if scoring.trend_keyword(i)}
+    # Salepoint evidence from cache only — scoring never hits the network.
+    sale_signals = {}
+    for i in items:
+        cached = salepoint_service.cached(salepoints.clean_query(i.get("title", "")))
+        if cached:
+            sale_signals[i.get("id")] = salepoints.evidence_signal(cached)
     return scoring.score_many(items, buyers_repo.list_all(),
                               searches_repo.list_all(), fee_rate,
-                              trend_signals=signals)
+                              trend_signals=signals,
+                              salepoint_signals=sale_signals)
 
 
 def _scored_one(item: dict) -> dict:
     fee_rate = config_repo.get().get("fee_rate", 0.10)
     enriched = store.enrich(item, fee_rate)
     keyword = scoring.trend_keyword(enriched)
+    cached = salepoint_service.cached(salepoints.clean_query(item.get("title", "")))
     return scoring.enrich_scored(
         enriched, items_repo.list_enriched(), buyers_repo.list_all(),
         searches_repo.list_all(), fee_rate,
         trend_signal=trend_service.cached_signal(keyword) if keyword else None,
+        salepoint_signal=salepoints.evidence_signal(cached) if cached else None,
     )
 
 
@@ -431,3 +441,60 @@ def item_trend_refresh(item_id: str):
                         detail={"keyword": keyword, "status": signal["status"],
                                 "direction": signal["direction"]})
     return {"keyword": keyword, "signal": signal}
+
+
+# --- Real-world salepoints (Deo 2026-12-18) ---
+# Where a product actually sells: live asking-price evidence from
+# OfferUp + Poshmark public search; eBay sold prices need an API key;
+# other channels block automated reads / are login-walled and show
+# hand-open links with honest status. Never faked prices.
+
+
+class SalepointSearchIn(BaseModel):
+    query: str
+    buy_in: float = 0
+
+
+@app.get("/api/salepoints/status")
+def salepoints_status():
+    return salepoint_service.status()
+
+
+@app.post("/api/salepoints/search")
+def salepoints_search(body: SalepointSearchIn):
+    query = body.query.strip()
+    if not query:
+        raise HTTPException(400, "type what the product is first")
+    result = salepoint_service.search(query, body.buy_in)
+    audit_ledger.record("user", "salepoints_searched", "salepoints", query,
+                        detail={"listings_found": result["evidence"]["listings_found"],
+                                "live_channels": result["evidence"]["live_channels"]})
+    return result
+
+
+@app.get("/api/items/{item_id}/salepoints")
+def item_salepoints(item_id: str):
+    item = items_repo.get(item_id)
+    if item is None:
+        raise HTTPException(404, "item not found")
+    query = salepoints.clean_query(item.get("title", ""))
+    cached = salepoint_service.cached(query)
+    if cached:
+        return {**cached, "item_id": item_id, "from_cache": True}
+    return {**salepoints.directory(query, item.get("buy_in") or 0),
+            "item_id": item_id, "from_cache": False}
+
+
+@app.post("/api/items/{item_id}/salepoints/search")
+def item_salepoints_search(item_id: str):
+    """Explicit live search, one attempt per live channel."""
+    item = items_repo.get(item_id)
+    if item is None:
+        raise HTTPException(404, "item not found")
+    query = salepoints.clean_query(item.get("title", ""))
+    result = salepoint_service.search(query, item.get("buy_in") or 0)
+    audit_ledger.record("user", "salepoints_searched", "item", item_id,
+                        detail={"query": query,
+                                "listings_found": result["evidence"]["listings_found"],
+                                "live_channels": result["evidence"]["live_channels"]})
+    return {**result, "item_id": item_id, "from_cache": False}

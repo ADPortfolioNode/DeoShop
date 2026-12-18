@@ -108,6 +108,128 @@ function ItemCard({ item, onOpen, index = 0 }) {
   );
 }
 
+
+/* --- Real-world salepoints (Deo 2026-12-18) ---
+   Where this product actually sells. Live asking prices from OfferUp
+   + Poshmark; blocked channels show a link to open by hand and say
+   why. Asking is not sold, fees are typical estimates, net keep is
+   before shipping — plain words, nothing guessed. */
+const SALEPOINT_BADGE = {
+  live: "LIVE PRICES",
+  not_searched: "READY TO SEARCH",
+  needs_key: "NEEDS API KEY",
+  login_walled: "OPEN BY HAND",
+  blocked: "OPEN BY HAND",
+  rate_limited: "RATE-LIMITED",
+  unavailable: "COULD NOT REACH",
+  no_results: "NO MATCHES",
+};
+
+function SalepointResults({ result }) {
+  if (!result) return null;
+  const ev = result.evidence || {};
+  return (
+    <div>
+      {result.searched ? (
+        ev.listings_found > 0 ? (
+          <p className="concierge">
+            🎯 {ev.listings_found} live asking listings on {ev.live_channels.join(" + ")} —
+            asking about <b>{money(ev.asking_median)}</b> ({money(ev.asking_low)}–{money(ev.asking_high)}).
+            {ev.best_channel && <> Best keep so far: <b>{ev.best_channel}</b>, about <b>{money(ev.best_net_keep)}</b> after typical fees and your buy-in.</>}
+          </p>
+        ) : (
+          <p className="concierge">🎯 Searched — no live listings found for “{result.query}”. Try plainer words, or open a channel below by hand.</p>
+        )
+      ) : (
+        <p className="muted">Real places this sells. Tap search for live asking prices on OfferUp and Poshmark; the rest open by hand.</p>
+      )}
+      <div className="cards">
+        {result.channels.map((c) => (
+          <div className="buyer-card salepoint-card" key={c.key}>
+            <div className="card-top">
+              <b>🏪 {c.label}</b>
+              <span className={"gate " + (c.status === "live" ? "gate-free" : "gate-review")}>
+                {SALEPOINT_BADGE[c.status] || c.status}
+              </span>
+            </div>
+            <p className="card-sub">{c.kind}</p>
+            {c.evidence_count > 0 ? (
+              <>
+                <p>
+                  Asking about <b>{money(c.asking_median)}</b> ({money(c.asking_low)}–{money(c.asking_high)},
+                  {" "}{c.evidence_count} listings)
+                </p>
+                {c.net_keep_at_median !== null && c.net_keep_at_median !== undefined && (
+                  <p>You keep about{" "}
+                    <b className={c.net_keep_at_median > 0 ? "good" : "error"}>{money(c.net_keep_at_median)}</b>
+                    {" "}at that price, after typical fees and buy-in, before shipping.
+                  </p>
+                )}
+                <ul className="sales">
+                  {c.listings.slice(0, 4).map((l, i) => (
+                    <li key={i}>
+                      <a href={l.url} target="_blank" rel="noreferrer">{l.title}</a>
+                      {" — "}<b>{money(l.price)}</b> asking{l.place ? " · " + l.place : ""}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : (
+              <p className="card-sub">{c.note}</p>
+            )}
+            <p className="card-sub">{c.fee_note} {c.shipping_note}</p>
+            {c.fetched_at && <p className="card-sub">Checked {new Date(c.fetched_at).toLocaleString()} — asking prices move, re-search before you price.</p>}
+            <p><a href={c.search_url} target="_blank" rel="noreferrer">Open {c.label} search ↗</a></p>
+          </div>
+        ))}
+      </div>
+      <p className="muted">{result.note}</p>
+    </div>
+  );
+}
+
+function SalepointsTab() {
+  const [query, setQuery] = useState("");
+  const [buyIn, setBuyIn] = useState("");
+  const [result, setResult] = useState(null);
+  const [msg, setMsg] = useState("");
+  const search = async () => {
+    if (!query.trim()) { setMsg("Type what the product is first."); return; }
+    setMsg("Searching real salepoints…");
+    try {
+      const res = await api("/api/salepoints/search", {
+        method: "POST",
+        body: JSON.stringify({ query: query.trim(), buy_in: buyIn === "" ? 0 : Number(buyIn) }),
+      });
+      setResult(res);
+      setMsg("");
+    } catch (e) {
+      setMsg("Search failed: " + e.message);
+    }
+  };
+  return (
+    <div>
+      <h2>Where it sells</h2>
+      <p className="muted">
+        1. Type the product. 2. See real places it sells and what sellers ask today.
+        3. Pick the channel where you keep the most. Asking prices are not sold prices —
+        eBay sold prices need an API key, so that link opens by hand.
+      </p>
+      <label>What is the product?
+        <input value={query} onChange={(e) => setQuery(e.target.value)}
+          placeholder="Wooden bookshelf" aria-label="Product to search salepoints for" />
+      </label>
+      <label>You pay to get it ($)
+        <input type="number" inputMode="decimal" value={buyIn}
+          onChange={(e) => setBuyIn(e.target.value)} placeholder="0 if free" />
+      </label>
+      <button className="btn primary" onClick={search}>Search where it sells</button>
+      {msg && <p className="muted">{msg}</p>}
+      <SalepointResults result={result} />
+    </div>
+  );
+}
+
 function ItemDetail({ item, config, onBack, onChanged }) {
   const [sales, setSales] = useState(null);
   const [buyers, setBuyers] = useState(null);
@@ -115,10 +237,13 @@ function ItemDetail({ item, config, onBack, onChanged }) {
   const [finding, setFinding] = useState("");
   const [trendMsg, setTrendMsg] = useState("");
   const [negotiated, setNegotiated] = useState(item.negotiated_price ?? "");
+  const [salepoints, setSalepoints] = useState(null);
+  const [salepointMsg, setSalepointMsg] = useState("");
 
   useEffect(() => {
     api(`/api/items/${item.id}/sales`).then(setSales).catch(() => setSales(null));
     api(`/api/items/${item.id}/buyers`).then(setBuyers).catch(() => setBuyers(null));
+    api(`/api/items/${item.id}/salepoints`).then(setSalepoints).catch(() => setSalepoints(null));
   }, [item.id]);
 
   const findBuyers = async () => {
@@ -131,6 +256,17 @@ function ItemDetail({ item, config, onBack, onChanged }) {
       setFinding(res.note || "Recorded.");
     } catch (e) {
       setFinding("Could not record the search: " + e.message);
+    }
+  };
+
+  const searchSalepoints = async () => {
+    setSalepointMsg("Searching real salepoints…");
+    try {
+      const res = await api(`/api/items/${item.id}/salepoints/search`, { method: "POST" });
+      setSalepoints(res);
+      setSalepointMsg("Done — reload the product to see the chance it sells use this evidence.");
+    } catch (e) {
+      setSalepointMsg("Search failed: " + e.message);
     }
   };
 
@@ -267,10 +403,15 @@ function ItemDetail({ item, config, onBack, onChanged }) {
         </ul>
       )}
 
+      <h3>Where it sells — real salepoints</h3>
+      <button className="btn primary" onClick={searchSalepoints}>Search where this sells</button>
+      {salepointMsg && <p className="muted">{salepointMsg}</p>}
+      <SalepointResults result={salepoints} />
+
       <h3>Find buyers</h3>
       <button className="btn primary" onClick={findBuyers}>Find buyers for this item</button>
       {finding && <p className="muted">{finding}</p>}
-      <p className="muted">V1 records the buyer search. Live buyer wiring is V2 — no marketplace API is called yet.</p>
+      <p className="muted">This records your buyer search. Live salepoint prices are in “Where it sells” above; buyers here are people you recorded — never invented.</p>
       <p className="muted">
         Anyone above the break-even buyer price ({money(buyers?.break_even_buyer_price)})
         pays more than purchase price + fees — you keep the difference.
@@ -628,6 +769,7 @@ export default function App() {
       <nav className="tabs">
         <button className={tab === "home" ? "active" : ""} onClick={() => go("home")}>🛍️ Your shop</button>
         <button className={tab === "find" ? "active" : ""} onClick={() => go("find")}>Find</button>
+        <button className={tab === "salepoints" ? "active" : ""} onClick={() => go("salepoints")}>🏪 Where it sells</button>
         <button className={tab === "add" ? "active" : ""} onClick={() => go("add")}>➕ Add</button>
         <button className={tab === "hustle" ? "active" : ""} onClick={() => go("hustle")}>Hustle</button>
         <button className={tab === "config" ? "active" : ""} onClick={() => go("config")}>Config</button>
@@ -637,6 +779,8 @@ export default function App() {
           <ItemDetail item={open} config={config} onBack={() => setOpen(null)} onChanged={closeAndRefresh} />
         ) : tab === "home" ? (
           <RetailDashboard dash={dash} onOpen={openItem} onAdd={() => go("add")} />
+        ) : tab === "salepoints" ? (
+          <SalepointsTab />
         ) : tab === "add" ? (
           <AddProduct onSaved={refresh} />
         ) : tab === "config" ? (
