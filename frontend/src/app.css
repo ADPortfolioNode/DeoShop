@@ -328,3 +328,33 @@ a { color: var(--accent-text); }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
 }
+
+/* --- Flip dashboard --- */
+.app { max-width: 880px; }
+.tabs { overflow-x: auto; }
+.tabs button { white-space: nowrap; padding: 0 10px; }
+.concierge {
+  background: var(--surface-raised); border: 1px solid var(--border-strong);
+  border-radius: var(--radius); padding: 12px 14px; font-weight: 600;
+}
+.stat-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin: 14px 0; }
+@media (min-width: 640px) { .stat-grid { grid-template-columns: repeat(4, 1fr); } }
+.stat {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 14px; text-align: center;
+}
+.stat b { display: block; font-size: 22px; color: var(--good); }
+.stat span { color: var(--muted); font-size: 13px; }
+.flip-steps { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.flip-steps span {
+  background: var(--surface-raised); border-radius: 999px; padding: 4px 12px; font-size: 14px;
+}
+.buyer-card {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 14px 16px; margin: 10px 0;
+}
+select {
+  width: 100%; min-height: 48px; font: inherit; margin: 6px 0 14px;
+  background: var(--surface); color: var(--text);
+  border: 1px solid var(--border-strong); border-radius: 12px; padding: 10px 12px;
+}

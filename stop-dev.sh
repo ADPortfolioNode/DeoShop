@@ -21,9 +21,12 @@ if [ -f "$SESSION_FILE" ]; then
     else
         stop_pid "${DEOSHOP_BE_PID:-}"
         stop_pid "${DEOSHOP_FE_PID:-}"
-        # Vite spawns esbuild/rollup helpers; end any stragglers that
-        # belong to THIS frontend folder only.
-        pkill -f "vite.*deoshop" 2>/dev/null || true
+        # Vite spawns esbuild helpers; end any stragglers that belong to
+        # THIS frontend folder only. The folder path comes BEFORE vite in
+        # the process command line (node .../DeoShop/frontend/.../vite),
+        # and the folder is spelled DeoShop on Deo's machine — match the
+        # folder first, either case, then vite or esbuild.
+        pkill -f "[Dd]eo[Ss]hop.*(vite|esbuild)" 2>/dev/null || true
     fi
     rm -f "$SESSION_FILE" /tmp/deoshop-be.pid /tmp/deoshop-fe.pid
     echo "DeoShop stopped (data kept)."

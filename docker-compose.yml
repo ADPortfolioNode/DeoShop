@@ -14,7 +14,12 @@ services:
       context: .
       dockerfile: frontend/Dockerfile
     environment:
-      - DEOSHOP_BE_PORT=${DEOSHOP_BE_PORT:-5009}
+      # Container ports never change: the frontend proxies to the backend
+      # INSIDE the container network, where it always listens on 5009.
+      # The bumped HOST port is only the left side of the ports mapping
+      # below — never pass it in here, or the proxy targets a port nothing
+      # listens on inside the container network.
+      - DEOSHOP_BE_PORT=5009
       - DEOSHOP_FE_PORT=3009
       - DEOSHOP_BE_HOST=backend
     ports:
