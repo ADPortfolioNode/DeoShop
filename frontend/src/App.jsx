@@ -35,7 +35,7 @@ function ItemCard({ item, onOpen }) {
         </span>
         <span className="card-hero">
           <span className="card-amounts">
-            <span>Buy in <b>{money(item.buy_in)}</b></span>
+            <span>Purchase price <b>{money(item.purchase_price ?? item.buy_in)}</b></span>
             <span>Sale <b>{money(item.sale_price)}</b></span>
           </span>
           <span className={"card-profit" + (item.profit > 0 ? " good" : "")}>
@@ -51,6 +51,9 @@ function ItemCard({ item, onOpen }) {
           </span>
           <span className={"gate gate-" + item.gate.replaceAll(" ", "-")}>{GATE_LABEL[item.gate] || item.gate}</span>
         </span>
+        {item.probability_pct !== undefined && (
+          <span className="card-sub">{item.rating} — {item.probability_pct}% chance · likely profit {money(item.likely_profit)}</span>
+        )}
       </span>
     </button>
   );
@@ -58,13 +61,14 @@ function ItemCard({ item, onOpen }) {
 
 function ItemDetail({ item, config, onBack, onChanged }) {
   const [sales, setSales] = useState(null);
-  const [buyers, setBuyers] = useState([]);
+  const [buyers, setBuyers] = useState(null);
+  const [buyerDraft, setBuyerDraft] = useState({ name: "", contact: "", max_price: "", wants: "", location: "" });
   const [finding, setFinding] = useState("");
   const [negotiated, setNegotiated] = useState(item.negotiated_price ?? "");
 
   useEffect(() => {
     api(`/api/items/${item.id}/sales`).then(setSales).catch(() => setSales(null));
-    api(`/api/items/${item.id}/buyers`).then(setBuyers).catch(() => setBuyers([]));
+    api(`/api/items/${item.id}/buyers`).then(setBuyers).catch(() => setBuyers(null));
   }, [item.id]);
 
   const findBuyers = async () => {
@@ -87,6 +91,22 @@ function ItemDetail({ item, config, onBack, onChanged }) {
       body: JSON.stringify({ negotiated_price: value }),
     });
     onChanged();
+  };
+
+  const addBuyer = async () => {
+    if (!buyerDraft.name.trim()) return;
+    await api(`/api/items/${item.id}/buyers`, {
+      method: "POST",
+      body: JSON.stringify({
+        name: buyerDraft.name.trim(),
+        contact: buyerDraft.contact,
+        max_price: buyerDraft.max_price === "" ? null : Number(buyerDraft.max_price),
+        wants: buyerDraft.wants.split(",").map((w) => w.trim()).filter(Boolean),
+        location: buyerDraft.location,
+      }),
+    });
+    setBuyerDraft({ name: "", contact: "", max_price: "", wants: "", location: "" });
+    setBuyers(await api(`/api/items/${item.id}/buyers`));
   };
 
   const seller = config?.seller || {};
@@ -118,7 +138,30 @@ function ItemDetail({ item, config, onBack, onChanged }) {
         <div><dt>ROI</dt><dd>{item.roi_label === "free" ? "FREE — no money in" : item.roi === null ? "—" : (item.roi * 100).toFixed(0) + "%"}</dd></div>
         <div><dt>Days to return</dt><dd>{item.estimated_days_to_return ?? "—"}</dd></div>
         <div><dt>Gate</dt><dd>{GATE_LABEL[item.gate] || item.gate}</dd></div>
+        {item.probability_pct !== undefined && (
+          <>
+            <div><dt>Chance it sells</dt><dd><b>{item.rating} — {item.probability_pct}%</b></dd></div>
+            <div><dt>Likely profit</dt><dd>{money(item.likely_profit)} <span className="muted">(profit × chance it sells)</span></dd></div>
+            <div><dt>Lowest buyer price that breaks even</dt><dd>{money(item.break_even_buyer_price)}</dd></div>
+          </>
+        )}
       </dl>
+      {item.sales_profile && (
+        <div>
+          <h3>Typical buyer for this</h3>
+          <p className="concierge">🤝 {item.sales_profile.label}</p>
+          <p className="muted">
+            {item.sales_profile.band_low !== null && <>Buyers usually pay {money(item.sales_profile.band_low)}–{money(item.sales_profile.band_high)}. </>}
+            {item.sales_profile.best_source && <>Sells best on {item.sales_profile.best_source}. </>}
+            {item.sales_profile.trend_pct !== null && item.sales_profile.trend_pct !== undefined && (
+              <>Prices {item.sales_profile.trend_pct >= 0 ? "rising" : "falling"} {(Math.abs(item.sales_profile.trend_pct) * 100).toFixed(1)}% in recorded sales.</>
+            )}
+          </p>
+          <ul className="sales">
+            {(item.indicators || []).map((line, i) => <li key={i}>{line}</li>)}
+          </ul>
+        </div>
+      )}
       {item.notes && <p className="muted">{item.notes}</p>}
 
       <h3>Negotiate — profit priority</h3>
@@ -158,13 +201,33 @@ function ItemDetail({ item, config, onBack, onChanged }) {
       <button className="btn primary" onClick={findBuyers}>Find buyers for this item</button>
       {finding && <p className="muted">{finding}</p>}
       <p className="muted">V1 records the buyer search. Live buyer wiring is V2 — no marketplace API is called yet.</p>
-      {buyers.length > 0 && (
-        <ul>
-          {buyers.map((b) => (
-            <li key={b.id}><b>{b.name}</b> — {b.contact} ({b.source})</li>
+      <p className="muted">
+        Anyone above the break-even buyer price ({money(buyers?.break_even_buyer_price)})
+        pays more than purchase price + fees — you keep the difference.
+      </p>
+      {buyers?.buyers?.length > 0 ? (
+        <div className="cards">
+          {buyers.buyers.map((b) => (
+            <div className="buyer-card" key={b.id}>
+              <div className="card-top"><b>👤 {b.name}</b><span className="card-sub">{b.rating} — {b.probability_pct}%</span></div>
+              <p className="card-sub">{b.contact}{b.location ? " · " + b.location : ""}{b.wants?.length ? " · wants " + b.wants.join(", ") : ""}</p>
+              <p>Top price <b>{money(b.max_price)}</b> → you keep{" "}
+                <b className={b.spread_if_top_price > 0 ? "good" : "error"}>{money(b.spread_if_top_price)}</b>
+              </p>
+              <p className="card-sub">{b.match_label}.</p>
+            </div>
           ))}
-        </ul>
+        </div>
+      ) : (
+        <p className="muted">No buyers recorded yet — add a real buyer below with the top price they will pay.</p>
       )}
+      <h4>Add a buyer</h4>
+      <label>Name<input value={buyerDraft.name} onChange={(e) => setBuyerDraft({ ...buyerDraft, name: e.target.value })} /></label>
+      <label>Contact<input value={buyerDraft.contact} onChange={(e) => setBuyerDraft({ ...buyerDraft, contact: e.target.value })} /></label>
+      <label>Top price they will pay ($)<input type="number" inputMode="decimal" value={buyerDraft.max_price} onChange={(e) => setBuyerDraft({ ...buyerDraft, max_price: e.target.value })} /></label>
+      <label>What they want (comma separated)<input value={buyerDraft.wants} onChange={(e) => setBuyerDraft({ ...buyerDraft, wants: e.target.value })} placeholder={item.category || "Furniture"} /></label>
+      <label>Where they are<input value={buyerDraft.location} onChange={(e) => setBuyerDraft({ ...buyerDraft, location: e.target.value })} placeholder={item.location || "Queens, NY"} /></label>
+      <button className="btn primary" onClick={addBuyer}>Save buyer</button>
 
       <h3>About the seller</h3>
       <p>Buyers can check this seller is legit:</p>
@@ -242,12 +305,13 @@ function RetailDashboard({ dash, onOpen, onAdd }) {
       <div className="stat-grid">
         <div className="stat"><b>{c.items}</b><span>Products</span></div>
         <div className="stat"><b>{c.free_items}</b><span>Free to get</span></div>
-        <div className="stat"><b>{money(t.profit_potential)}</b><span>Profit if all sell</span></div>
+        <div className="stat"><b>{money(t.likely_profit)}</b><span>Likely profit</span></div>
         <div className="stat"><b>{money(t.buy_in_total)}</b><span>Money in</span></div>
       </div>
       <p className="muted">
         1. Find a free or cheap product. 2. Price it just below what it sold for before.
-        3. Find a buyer and keep the profit. Tap a product for its numbers and buyers.
+        3. Find a buyer who pays more and keep the difference. Profit if everything sells is {money(t.profit_potential)}, if everything sells, weighted by each product's chance.
+        Tap a product for its numbers, typical buyer, and buyers ranked by what you keep.
       </p>
       {c.demo_items > 0 && (
         <p className="muted">{c.demo_items} DEMO products shown so you can see the math — add your own finds and delete the demos.</p>

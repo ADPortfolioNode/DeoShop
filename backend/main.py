@@ -13,7 +13,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from . import hustle, store
+from . import hustle, scoring, store
 
 APP_NAME = "DeoShop"
 VERSION = "0.3.0"
@@ -75,6 +75,13 @@ class BuyerIn(BaseModel):
     source: str = ""
     social_links: list[str] = []
     notes: str = ""
+    # Retail flip mechanism: the top price this buyer will pay, what
+    # they want, and where they are — used to rank buyers by spread
+    # and probability against the product's sales profile.
+    max_price: float | None = None
+    wants: list[str] = []
+    location: str = ""
+    status: str = "new"
 
 
 class FindBuyersIn(BaseModel):
@@ -87,6 +94,23 @@ class FindBuyersIn(BaseModel):
 @app.get("/api/health")
 def health():
     return {"status": "ok", "app": APP_NAME, "version": VERSION}
+
+
+def _scored(items: list[dict]) -> list[dict]:
+    """Attach probability-of-sale scoring + sales-profile metadata."""
+    fee_rate = store.get_config().get("fee_rate", 0.10)
+    buyers = store.list_all_buyers()
+    searches = store.list_searches()
+    return [scoring.enrich_scored(i, items, buyers, searches, fee_rate) for i in items]
+
+
+def _scored_one(item: dict) -> dict:
+    fee_rate = store.get_config().get("fee_rate", 0.10)
+    enriched = store.enrich(item, fee_rate)
+    return scoring.enrich_scored(
+        enriched, store.list_enriched(), store.list_all_buyers(),
+        store.list_searches(), fee_rate,
+    )
 
 
 # --- Config ---
@@ -114,12 +138,12 @@ def post_config(cfg: dict):
 
 @app.get("/api/items")
 def list_items():
-    return store.list_enriched()
+    return _scored(store.list_enriched())
 
 
 @app.post("/api/items", status_code=201)
 def create_item(item: ItemIn):
-    return store.enrich(store.add_item(item.model_dump()), store.get_config().get("fee_rate", 0.10))
+    return _scored_one(store.add_item(item.model_dump()))
 
 
 @app.get("/api/items/{item_id}")
@@ -127,7 +151,7 @@ def get_one_item(item_id: str):
     item = store.get_item(item_id)
     if item is None:
         raise HTTPException(404, "item not found")
-    return store.enrich(item, store.get_config().get("fee_rate", 0.10))
+    return _scored_one(item)
 
 
 @app.put("/api/items/{item_id}")
@@ -135,7 +159,7 @@ def update_one_item(item_id: str, patch: ItemPatch):
     updated = store.update_item(item_id, patch.model_dump(exclude_unset=True))
     if updated is None:
         raise HTTPException(404, "item not found")
-    return store.enrich(updated, store.get_config().get("fee_rate", 0.10))
+    return _scored_one(updated)
 
 
 @app.delete("/api/items/{item_id}")
@@ -150,7 +174,7 @@ def delete_one_item(item_id: str):
 
 @app.get("/api/hustle")
 def hustle_ranking():
-    ranked = hustle.rank_items(store.list_enriched())
+    ranked = hustle.rank_items(_scored(store.list_enriched()))
     return {
         "rule": "Free items first, then highest profit. A buy-in under $100 only surfaces as 'consider' when profit is over $1,000.",
         "items": ranked,
@@ -184,18 +208,35 @@ def find_buyers(item_id: str, body: FindBuyersIn):
     cfg = store.get_config()
     sources = body.sources or [s for s, on in cfg["sources"].items() if on]
     rec = store.add_search(item_id, sources)
+    scored = _scored_one(item)
     return {
         "request": rec,
-        "buyers": store.list_buyers(item_id),
+        "break_even_buyer_price": scored["break_even_buyer_price"],
+        "buyers": scoring.match_buyers(
+            scored, store.list_buyers(item_id), scored["sales_profile"],
+            store.get_config().get("fee_rate", 0.10),
+        ),
         "note": "V1 records the buyer-search request. Live buyer wiring is V2 — no live marketplace API was called and no buyers were invented.",
     }
 
 
 @app.get("/api/items/{item_id}/buyers")
 def list_item_buyers(item_id: str):
-    if store.get_item(item_id) is None:
+    item = store.get_item(item_id)
+    if item is None:
         raise HTTPException(404, "item not found")
-    return store.list_buyers(item_id)
+    scored = _scored_one(item)
+    return {
+        "item_id": item_id,
+        "purchase_price": scored["purchase_price"],
+        "break_even_buyer_price": scored["break_even_buyer_price"],
+        "sales_profile": scored["sales_profile"],
+        "buyers": scoring.match_buyers(
+            scored, store.list_buyers(item_id), scored["sales_profile"],
+            store.get_config().get("fee_rate", 0.10),
+        ),
+        "note": "Buyers are people you recorded, ranked by spread over purchase price + fees. The app never invents a buyer.",
+    }
 
 
 @app.post("/api/items/{item_id}/buyers", status_code=201)
@@ -216,7 +257,7 @@ def retail_dashboard():
     never a hardcoded total. Profit totals only sum items that have a
     computed profit; unpriced items are counted, not guessed.
     """
-    items = store.list_enriched()
+    items = _scored(store.list_enriched())
     ranked = hustle.rank_items(items)
     priced = [i for i in items if i.get("profit") is not None]
     return {
@@ -230,6 +271,9 @@ def retail_dashboard():
         },
         "totals": {
             "profit_potential": round(sum(i["profit"] for i in priced), 2),
+            "likely_profit": round(
+                sum(i["likely_profit"] for i in items if i.get("likely_profit") is not None), 2
+            ),
             "buy_in_total": round(sum(i.get("buy_in") or 0 for i in items), 2),
         },
         "best": ranked[0] if ranked else None,

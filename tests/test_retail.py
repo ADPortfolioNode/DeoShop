@@ -87,3 +87,42 @@ def test_no_real_estate_files_or_copy():
     readme = (REPO / "README.md").read_text()
     assert "Retail online products" in readme
     assert "Flip Property" not in readme
+
+
+def test_probability_scoring_from_recorded_sales(client):
+    dash = client.get("/api/dashboard").json()
+    for item in dash["items"]:
+        assert 5 <= item["probability_pct"] <= 95
+        assert item["rating"].endswith("chance")
+        assert item["sales_profile"]["recorded_sales"] >= 1
+        assert item["purchase_price"] == item["buy_in"]
+        if item["profit"] is not None:
+            assert item["likely_profit"] == round(
+                item["profit"] * item["probability_pct"] / 100, 2
+            )
+    assert dash["totals"]["likely_profit"] == round(
+        sum(i["likely_profit"] for i in dash["items"]), 2
+    )
+
+
+def test_buyer_matching_ranks_spread_over_purchase_price(client):
+    # demo2: buy-in $40, fee 10% -> break-even buyer price $44.44.
+    client.post("/api/items/demo2/buyers", json={
+        "name": "Low Buyer", "max_price": 40, "wants": ["Electronics"],
+        "location": "Brooklyn, NY",
+    })
+    client.post("/api/items/demo2/buyers", json={
+        "name": "High Buyer", "max_price": 160, "wants": ["Electronics"],
+        "location": "Brooklyn, NY",
+    })
+    body = client.get("/api/items/demo2/buyers").json()
+    assert body["purchase_price"] == 40
+    assert body["break_even_buyer_price"] == 44.44
+    names = [b["name"] for b in body["buyers"]]
+    assert names == ["High Buyer", "Low Buyer"]  # ranked by spread
+    high, low = body["buyers"]
+    assert high["pays_more"] is True
+    assert high["spread_if_top_price"] == 104.0  # 160 - 40 - 16 fees
+    assert "keep the difference" in high["match_label"]
+    assert low["pays_more"] is False
+    assert 5 <= high["probability_pct"] <= 95

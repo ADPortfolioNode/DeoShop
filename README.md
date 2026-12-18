@@ -11,16 +11,24 @@ resale, profit priority. DeoShop is retail — real estate is PocketProRE
 2. **Price it right.** Sale price is just below what the market will
    bear (from sold listings, not asking prices), or the requested
    price — whichever is higher — and negotiated. Profit priority.
-3. **Find buyers.** On select, record a buyer search across the enabled
-   sources (Facebook Marketplace, Craigslist, eBay, Google Shopping)
-   and record real buyers as you find them. The app never invents a
-   buyer.
-4. **Keep the profit.** Sale price minus buy-in minus marketplace fees,
-   shown with ROI and days to return. The Hustle Concierge ranks free
-   products first, then highest profit.
+3. **Find buyers who pay more.** On select, record a buyer search
+   across the enabled sources (Facebook Marketplace, Craigslist, eBay,
+   Google Shopping) and record real buyers with the top price each
+   will pay. Buyers are ranked by spread over purchase price + fees —
+   anyone above break-even pays more. The app never invents a buyer.
+4. **Keep the difference.** Buyer price minus purchase price minus
+   marketplace fees, shown with ROI and days to return. The Hustle
+   Concierge ranks free products first, then highest profit.
+
+Same mechanism as PocketProRE, retail domain: every product carries a
+probability-of-sale score from previous recorded sales (evidence,
+price fit vs the typical buyer price, buyer demand, money-out gate),
+a likely-profit figure (profit × chance), and a typical-buyer sales
+profile — price band, trend, best source — built from recorded sold
+comps in its category. No comps means thin evidence, said plainly.
 
 Home ("Your shop") is the retail dashboard: product count, free count,
-profit if all sell, money in, and the ranked product cards. DEMO
+likely profit, money in, and the ranked product cards. DEMO
 products are labelled — replace them with your own finds.
 
 ## Run it
