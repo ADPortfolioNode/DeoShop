@@ -26,8 +26,21 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 SESSION_FILE="/tmp/deoshop-session.env"
-BASE_BE_PORT=5009
-BASE_FE_PORT=3009
+
+valid_port() {
+    case "$1" in
+        ''|*[!0-9]*) return 1 ;;
+    esac
+    [ "$1" -ge 1 ] && [ "$1" -le 65535 ]
+}
+
+# User port selection: DEOSHOP_BE_PORT / DEOSHOP_FE_PORT exported by the
+# user are the resolution base (defaults 5009/3009). A foreign holder still
+# bumps +1 from there; a stale own server is still stopped and the port kept.
+BASE_BE_PORT="${DEOSHOP_BE_PORT:-5009}"
+BASE_FE_PORT="${DEOSHOP_FE_PORT:-3009}"
+valid_port "${BASE_BE_PORT}" || { echo "ERROR: DEOSHOP_BE_PORT='${BASE_BE_PORT}' is not a valid port (1-65535)." >&2; exit 1; }
+valid_port "${BASE_FE_PORT}" || { echo "ERROR: DEOSHOP_FE_PORT='${BASE_FE_PORT}' is not a valid port (1-65535)." >&2; exit 1; }
 
 BUILD=false; REBUILD=false; NO_BUILD=false; TEST_REQUESTED=false; DOWN=false
 DOCKER_MODE="auto"
@@ -94,11 +107,17 @@ find_python() {
 }
 
 port_free() {
+    # Bind 0.0.0.0, not 127.0.0.1: a holder on any interface (a Docker
+    # 0.0.0.0 host mapping, a LAN IP) holds the port for us too, and a
+    # 127.0.0.1-only test misses it. Set SO_REUSEADDR like a real server:
+    # without it, a TIME_WAIT remnant from a stopped server's health
+    # checks reads as "held" for up to a minute after the port is free.
     python3 - "$1" <<'PYEOF' 2>/dev/null
 import socket, sys
 s = socket.socket()
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 try:
-    s.bind(("127.0.0.1", int(sys.argv[1])))
+    s.bind(("0.0.0.0", int(sys.argv[1])))
     sys.exit(0)
 except OSError:
     sys.exit(1)
@@ -116,6 +135,42 @@ resolve_port() {
         p=$((p + 1)); tries=$((tries + 1))
     done
     return 1
+}
+
+# Best-effort holder name for a port: capture the listing first, then match
+# lines in the captured text (never pipe a live listing into a matcher that
+# can exit early under pipefail). Never fatal — returns 1 when unidentified.
+port_holder() {
+    local port="$1" listing="" line=""
+    if command -v ss >/dev/null 2>&1; then listing="$(ss -ltnp 2>/dev/null || true)"; fi
+    if [ -z "$listing" ] && command -v lsof >/dev/null 2>&1; then listing="$(lsof -nP -iTCP:"$port" -sTCP:LISTEN 2>/dev/null || true)"; fi
+    if [ -z "$listing" ] && command -v netstat >/dev/null 2>&1; then listing="$(netstat -ano 2>/dev/null || true)"; fi
+    [ -n "$listing" ] || return 1
+    while IFS= read -r line; do
+        if [[ "$line" =~ :${port}([^0-9]|$) ]]; then
+            printf '%s\n' "$line" | cut -c1-160
+            return 0
+        fi
+    done <<< "$listing"
+    return 1
+}
+
+# Report which case happened for one port (status to stderr; only the
+# resolved port value ever goes to stdout, via resolve_port above).
+report_port() {
+    local label="$1" base="$2" resolved="$3" held_before="$4" holder=""
+    if [ "$resolved" != "$base" ]; then
+        holder="$(port_holder "$base" 2>/dev/null || true)"
+        if [ -n "$holder" ]; then
+            echo "$label port $base held by another app ($holder) — using $resolved." >&2
+        else
+            echo "$label port $base held by another app — using $resolved." >&2
+        fi
+    elif [ "$held_before" = true ]; then
+        echo "$label port $base kept (stale DeoShop server stopped)." >&2
+    else
+        echo "$label port $base free — kept." >&2
+    fi
 }
 
 docker_works() {
@@ -169,20 +224,41 @@ if [ "${DOCKER_MODE}" = "native" ]; then
     frontend_missing && { echo "ERROR: Vite not found (frontend/node_modules/.bin/vite). Run ./start.sh --build." >&2; exit 1; }
 fi
 
+# --- Docker images build BEFORE port resolution, so a holder that appears
+# during the build cannot make the check stale: resolve is immediately
+# before starting. ---
+if [ "${DOCKER_MODE}" = "docker" ]; then
+    if [ "${BUILD}" = true ]; then echo "Building the Docker images from scratch..."; docker compose build --no-cache;
+    elif [ "${REBUILD}" = true ]; then echo "Building the Docker images..."; docker compose build; fi
+fi
+
 # --- Stop stale DeoShop servers, then resolve ports ---
+# Probe the requested base ports BEFORE stopping, so the report can tell a
+# stopped own server apart from a foreign holder.
+BE_HELD_BEFORE=false; FE_HELD_BEFORE=false
+port_free "${BASE_BE_PORT}" || BE_HELD_BEFORE=true
+port_free "${BASE_FE_PORT}" || FE_HELD_BEFORE=true
 echo "Stopping any stale DeoShop servers..."
 bash "${SCRIPT_DIR}/stop-dev.sh" >/dev/null 2>&1 || true
-sleep 1
+# Stopped own servers need a moment to release their ports; wait up to 5s
+# for the base ports that were held before stopping, so a restart keeps
+# its ports instead of bumping on a half-closed server.
+tries=0
+while [ $tries -lt 10 ]; do
+    be_ok=true; fe_ok=true
+    [ "${BE_HELD_BEFORE}" = true ] && { port_free "${BASE_BE_PORT}" || be_ok=false; }
+    [ "${FE_HELD_BEFORE}" = true ] && { port_free "${BASE_FE_PORT}" || fe_ok=false; }
+    if [ "$be_ok" = true ] && [ "$fe_ok" = true ]; then break; fi
+    sleep 0.5; tries=$((tries + 1))
+done
 
 BE_PORT="$(resolve_port "${BASE_BE_PORT}")" || { echo "ERROR: no free backend port from ${BASE_BE_PORT} (+10)." >&2; exit 1; }
 FE_PORT="$(resolve_port "${BASE_FE_PORT}")" || { echo "ERROR: no free frontend port from ${BASE_FE_PORT} (+10)." >&2; exit 1; }
 export DEOSHOP_BE_PORT="${BE_PORT}" DEOSHOP_FE_PORT="${FE_PORT}"
-echo "Backend host port: ${BE_PORT}"
-echo "Frontend host port: ${FE_PORT}"
+report_port "Backend" "${BASE_BE_PORT}" "${BE_PORT}" "${BE_HELD_BEFORE}"
+report_port "Frontend" "${BASE_FE_PORT}" "${FE_PORT}" "${FE_HELD_BEFORE}"
 
 if [ "${DOCKER_MODE}" = "docker" ]; then
-    if [ "${BUILD}" = true ]; then echo "Building the Docker images from scratch..."; docker compose build --no-cache;
-    elif [ "${REBUILD}" = true ]; then echo "Building the Docker images..."; docker compose build; fi
     {
         echo "DEOSHOP_MODE=docker"
         echo "DEOSHOP_BE_PORT=${BE_PORT}"

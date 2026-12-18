@@ -187,3 +187,75 @@ def add_buyer(item_id: str, data: dict) -> dict:
     buyers.append(rec)
     _write("buyers.json", buyers)
     return rec
+
+
+# --- Flip dashboard: properties + property buyers (2026-12-18 rework) ---
+# Same JSON store pattern. Seed files are SAMPLE-labelled; real
+# properties Deo enters replace them. Computed math is attached on
+# read by backend.flip, never stored.
+
+def list_properties() -> list[dict]:
+    return _read("properties.json", [])
+
+
+def save_properties(props: list[dict]) -> None:
+    _write("properties.json", props)
+
+
+def get_property(prop_id: str) -> dict | None:
+    for prop in list_properties():
+        if prop.get("id") == prop_id:
+            return prop
+    return None
+
+
+def add_property(data: dict) -> dict:
+    props = list_properties()
+    prop = dict(data)
+    prop["id"] = str(uuid.uuid4())[:8]
+    prop.setdefault("seed", False)
+    props.append(prop)
+    save_properties(props)
+    return prop
+
+
+def update_property(prop_id: str, patch: dict) -> dict | None:
+    props = list_properties()
+    for i, prop in enumerate(props):
+        if prop.get("id") == prop_id:
+            updated = {**prop, **patch, "id": prop_id}
+            props[i] = updated
+            save_properties(props)
+            return updated
+    return None
+
+
+def delete_property(prop_id: str) -> bool:
+    props = list_properties()
+    kept = [p for p in props if p.get("id") != prop_id]
+    if len(kept) == len(props):
+        return False
+    save_properties(kept)
+    return True
+
+
+def list_property_buyers() -> list[dict]:
+    return _read("property_buyers.json", [])
+
+
+def add_property_buyer(data: dict) -> dict:
+    buyers = list_property_buyers()
+    rec = {"id": str(uuid.uuid4())[:8], **data}
+    rec.setdefault("seed", False)
+    buyers.append(rec)
+    _write("property_buyers.json", buyers)
+    return rec
+
+
+def delete_property_buyer(buyer_id: str) -> bool:
+    buyers = list_property_buyers()
+    kept = [b for b in buyers if b.get("id") != buyer_id]
+    if len(kept) == len(buyers):
+        return False
+    _write("property_buyers.json", kept)
+    return True
