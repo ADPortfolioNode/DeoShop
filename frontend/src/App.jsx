@@ -64,6 +64,7 @@ function ItemDetail({ item, config, onBack, onChanged }) {
   const [buyers, setBuyers] = useState(null);
   const [buyerDraft, setBuyerDraft] = useState({ name: "", contact: "", max_price: "", wants: "", location: "" });
   const [finding, setFinding] = useState("");
+  const [trendMsg, setTrendMsg] = useState("");
   const [negotiated, setNegotiated] = useState(item.negotiated_price ?? "");
 
   useEffect(() => {
@@ -91,6 +92,16 @@ function ItemDetail({ item, config, onBack, onChanged }) {
       body: JSON.stringify({ negotiated_price: value }),
     });
     onChanged();
+  };
+
+  const refreshTrend = async () => {
+    setTrendMsg("Checking Google Trends…");
+    try {
+      const res = await api(`/api/items/${item.id}/trend/refresh`, { method: "POST" });
+      setTrendMsg(res.signal.note + " Reload the product to see the updated chance.");
+    } catch (e) {
+      setTrendMsg("Trend check failed: " + e.message);
+    }
   };
 
   const addBuyer = async () => {
@@ -160,6 +171,9 @@ function ItemDetail({ item, config, onBack, onChanged }) {
           <ul className="sales">
             {(item.indicators || []).map((line, i) => <li key={i}>{line}</li>)}
           </ul>
+          <button className="btn" onClick={refreshTrend}>Check Google Trends for this</button>
+          {trendMsg && <p className="muted">{trendMsg}</p>}
+          <p className="muted">Google Trends has no official free API and rate-limits — if it cannot answer, the chance uses your recorded sales only. Trend data is never faked.</p>
         </div>
       )}
       {item.notes && <p className="muted">{item.notes}</p>}
@@ -245,6 +259,34 @@ function ItemDetail({ item, config, onBack, onChanged }) {
 function ConfigView({ config, onSaved }) {
   const [draft, setDraft] = useState(null);
   const [saved, setSaved] = useState("");
+  const [adminToken, setAdminToken] = useState("");
+  const [ledgerMsg, setLedgerMsg] = useState("");
+  const [moneyOut, setMoneyOut] = useState({ amount: "", reason: "" });
+  const adminApi = async (path, opts) => {
+    const res = await fetch(path, {
+      headers: { "Content-Type": "application/json", "X-DeoShop-Admin": adminToken },
+      ...(opts || {}),
+    });
+    if (!res.ok) throw new Error(await res.text());
+    return res.json();
+  };
+  const checkLedger = async () => {
+    try {
+      const v = await adminApi("/api/admin/audit/verify");
+      setLedgerMsg(v.ok ? `Money ledger checks out — ${v.entries} entries, chain intact.`
+                         : `Ledger problem at entry ${v.broken_at_seq}.`);
+    } catch (e) { setLedgerMsg("Admin only: " + e.message); }
+  };
+  const recordMoneyOut = async () => {
+    try {
+      await adminApi("/api/admin/money-out", {
+        method: "POST",
+        body: JSON.stringify({ amount: Number(moneyOut.amount), reason: moneyOut.reason }),
+      });
+      setMoneyOut({ amount: "", reason: "" });
+      setLedgerMsg("Money out recorded in the ledger.");
+    } catch (e) { setLedgerMsg("Could not record: " + e.message); }
+  };
   useEffect(() => {
     if (config) setDraft(JSON.parse(JSON.stringify(config)));
   }, [config]);
@@ -284,6 +326,16 @@ function ConfigView({ config, onSaved }) {
       <label>Website<input value={draft.seller.website || ""} onChange={(e) => setSeller("website", e.target.value)} /></label>
       <button className="btn primary" onClick={save}>Save config</button>
       {saved && <p className="good">{saved}</p>}
+      <h3>Money ledger — admin only</h3>
+      <p className="muted">Every product, buyer, and money move is written to an append-only ledger that cannot be edited. Money out needs your admin token (in your local .env).</p>
+      <label>Admin token<input type="password" value={adminToken} onChange={(e) => setAdminToken(e.target.value)} /></label>
+      <div className="row">
+        <button className="btn" onClick={checkLedger}>Check the ledger</button>
+      </div>
+      <label>Money out ($)<input type="number" inputMode="decimal" value={moneyOut.amount} onChange={(e) => setMoneyOut({ ...moneyOut, amount: e.target.value })} /></label>
+      <label>Why<input value={moneyOut.reason} onChange={(e) => setMoneyOut({ ...moneyOut, reason: e.target.value })} placeholder="Buyer refund" /></label>
+      <button className="btn primary" onClick={recordMoneyOut}>Record money out</button>
+      {ledgerMsg && <p className="muted">{ledgerMsg}</p>}
     </div>
   );
 }

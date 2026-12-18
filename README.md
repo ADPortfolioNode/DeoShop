@@ -26,6 +26,29 @@ price fit vs the typical buyer price, buyer demand, money-out gate),
 a likely-profit figure (profit × chance), and a typical-buyer sales
 profile — price band, trend, best source — built from recorded sold
 comps in its category. No comps means thin evidence, said plainly.
+Google Trends interest (direction, velocity, seasonality, regional
+interest) is a weighted indicator in the same score, through a cached
+strategy adapter: there is no official free Trends API and the
+unofficial endpoint rate-limits (verified HTTP 429, 2026-12-18), so
+signals cache for 24 hours, scoring reads cache only, refresh is one
+explicit attempt, and no signal means neutral trend points with the
+score from recorded sales only — trend data is never faked.
+
+## Patterns and pillars
+
+- Strategy: scoring weights (`ProbabilityStrategy`) and source
+  adapters (Facebook Marketplace / Craigslist / eBay / Google
+  Shopping behind one interface, created by one factory; Google
+  Trends provider is swappable the same way).
+- Repository: routes depend on item/buyer/search/config repositories,
+  not file layout.
+- Optimized ranking: profiles, buyers, and searches are indexed once
+  per board — no N+1 — with deterministic pure scoring functions.
+- Three pillars, scaled from funkStudio: audited actions, an
+  append-only hash-chained SQLite money ledger (triggers refuse
+  edits), admin-only money-out and ledger export/verify/archive
+  (`DEOSHOP_ADMIN_TOKEN` in local `.env`; unset = honestly disabled),
+  365-day retention status with the live ledger never pruned.
 
 Home ("Your shop") is the retail dashboard: product count, free count,
 likely profit, money in, and the ranked product cards. DEMO
