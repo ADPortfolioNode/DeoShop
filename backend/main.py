@@ -1,20 +1,22 @@
 """DeoShop backend — FastAPI, PocketPro style.
 
-V1 scope: config, items (JSON store), Hustle Concierge ranking, possible
-sales from recorded comps, and buyer-search recording. Live buyer wiring
-is V2: nothing here calls a live marketplace API or invents buyers.
+DeoShop is retail online products (Deo, 2026-12-18): ConciergeShopper
+free-first resale. Scope: retail dashboard, config, items (JSON store),
+Hustle Concierge ranking, possible sales from recorded comps, and
+buyer-search recording. Live buyer wiring is V2: nothing here calls a
+live marketplace API or invents buyers. Real estate is PocketProRE.
 """
 
 from __future__ import annotations
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
-from . import flip, hustle, property_apis, store
+from . import hustle, store
 
 APP_NAME = "DeoShop"
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 app = FastAPI(title=APP_NAME)
 app.add_middleware(
@@ -203,149 +205,33 @@ def add_item_buyer(item_id: str, buyer: BuyerIn):
     return store.add_buyer(item_id, buyer.model_dump())
 
 
-# --- Flip property dashboard (2026-12-18 rework) ---
-# Start with the purchase price, find buyers who pay more than all-in
-# cost, keep the difference. Rentals priced the same way. Free APIs
-# only; key-needed sources report honest status, keys live in .env.
+# --- Retail dashboard (home) ---
 
 
-class PropertyIn(BaseModel):
-    address: str
-    area: str = ""
-    kind: str = "flip"  # flip | rental | both
-    purchase_price: float = Field(ge=0)
-    closing_costs_buy: float = 0
-    repairs: float = 0
-    carrying_monthly: float = 0
-    hold_months: float = 6
-    target_buyer_price: float | None = None
-    sell_fee_rate: float = 0.06
-    target_profit: float = 25000
-    monthly_rent: float | None = None
-    monthly_expenses: float = 0
-    vacancy_rate: float = 0.05
-    notes: str = ""
-    seed: bool = False
+@app.get("/api/dashboard")
+def retail_dashboard():
+    """Home numbers for the retail loop, counted from the store itself.
 
-
-class PropertyPatch(BaseModel):
-    address: str | None = None
-    area: str | None = None
-    kind: str | None = None
-    purchase_price: float | None = None
-    closing_costs_buy: float | None = None
-    repairs: float | None = None
-    carrying_monthly: float | None = None
-    hold_months: float | None = None
-    target_buyer_price: float | None = None
-    sell_fee_rate: float | None = None
-    target_profit: float | None = None
-    monthly_rent: float | None = None
-    monthly_expenses: float | None = None
-    vacancy_rate: float | None = None
-    notes: str | None = None
-
-
-class PropertyBuyerIn(BaseModel):
-    name: str
-    contact: str = ""
-    max_price: float | None = None
-    areas: list[str] = []
-    kind: str = ""
-    proof: str = ""
-    status: str = "new"
-    seed: bool = False
-
-
-class LookupIn(BaseModel):
-    address: str
-
-
-@app.get("/api/flip/dashboard")
-def flip_dashboard():
-    return flip.dashboard(store.list_properties(), store.list_property_buyers())
-
-
-@app.get("/api/flip/apis")
-def flip_apis():
+    Counts are derived from the items/searches/buyers actually on file —
+    never a hardcoded total. Profit totals only sum items that have a
+    computed profit; unpriced items are counted, not guessed.
+    """
+    items = store.list_enriched()
+    ranked = hustle.rank_items(items)
+    priced = [i for i in items if i.get("profit") is not None]
     return {
-        "apis": property_apis.api_status(),
-        "note": "Free APIs only. Key-needed sources stay honest until a free key is in your local .env — keys never go in the repo.",
+        "rule": "Free products first, then highest profit. Little or no money out — free to sale is optimum.",
+        "counts": {
+            "items": len(items),
+            "free_items": sum(1 for i in items if not (i.get("buy_in") or 0)),
+            "demo_items": sum(1 for i in items if i.get("seed")),
+            "buyer_searches": len(store.list_searches()),
+            "buyers": len(store.list_all_buyers()),
+        },
+        "totals": {
+            "profit_potential": round(sum(i["profit"] for i in priced), 2),
+            "buy_in_total": round(sum(i.get("buy_in") or 0 for i in items), 2),
+        },
+        "best": ranked[0] if ranked else None,
+        "items": ranked,
     }
-
-
-@app.post("/api/flip/lookup")
-def flip_lookup(body: LookupIn):
-    if not body.address.strip():
-        raise HTTPException(400, "type an address first")
-    return property_apis.lookup_address(body.address.strip())
-
-
-@app.post("/api/flip/calc")
-def flip_calc(prop: PropertyIn):
-    """Live preview math before saving — purchase price first."""
-    return flip.enrich_property(prop.model_dump())
-
-
-@app.get("/api/properties")
-def list_properties():
-    return [flip.enrich_property(p) for p in store.list_properties()]
-
-
-@app.post("/api/properties", status_code=201)
-def create_property(prop: PropertyIn):
-    return flip.enrich_property(store.add_property(prop.model_dump()))
-
-
-@app.get("/api/properties/{prop_id}")
-def get_one_property(prop_id: str):
-    prop = store.get_property(prop_id)
-    if prop is None:
-        raise HTTPException(404, "property not found")
-    return flip.enrich_property(prop)
-
-
-@app.put("/api/properties/{prop_id}")
-def update_one_property(prop_id: str, patch: PropertyPatch):
-    updated = store.update_property(prop_id, patch.model_dump(exclude_unset=True))
-    if updated is None:
-        raise HTTPException(404, "property not found")
-    return flip.enrich_property(updated)
-
-
-@app.delete("/api/properties/{prop_id}")
-def delete_one_property(prop_id: str):
-    if not store.delete_property(prop_id):
-        raise HTTPException(404, "property not found")
-    return {"deleted": prop_id}
-
-
-@app.get("/api/properties/{prop_id}/buyers")
-def property_buyers(prop_id: str):
-    prop = store.get_property(prop_id)
-    if prop is None:
-        raise HTTPException(404, "property not found")
-    matched = flip.match_buyers(prop, store.list_property_buyers())
-    return {
-        "property_id": prop_id,
-        "break_even_buyer_price": flip.flip_math(prop)["break_even_buyer_price"],
-        "buyers": matched,
-        "note": "Buyers are people you recorded. The app never invents a buyer — add real buyers with their top price.",
-    }
-
-
-@app.get("/api/property-buyers")
-def list_property_buyers():
-    return store.list_property_buyers()
-
-
-@app.post("/api/property-buyers", status_code=201)
-def create_property_buyer(buyer: PropertyBuyerIn):
-    return store.add_property_buyer(buyer.model_dump())
-
-
-@app.delete("/api/property-buyers/{buyer_id}")
-def delete_property_buyer(buyer_id: str):
-    if not store.delete_property_buyer(buyer_id):
-        raise HTTPException(404, "buyer not found")
-    return {"deleted": buyer_id}
