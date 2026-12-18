@@ -149,10 +149,37 @@ def trend_points(signal: dict | None, strategy: ProbabilityStrategy) -> tuple[fl
     return strategy.trend * frac, label
 
 
+def salepoint_points(item: dict, signal: dict | None) -> tuple[float, str | None]:
+    """Real-world salepoint evidence (Deo 2026-12-18): live asking
+    listings on real channels. No cached search = no change at all,
+    so scores without a search are exactly what they were. Asking
+    prices are evidence a market exists, never proof of a sale."""
+    if signal is None:
+        return 0.0, None
+    found = signal.get("listings_found") or 0
+    if not found:
+        return -3.0, "Salepoints: searched, no live listings found — thinner market"
+    channels = ", ".join(signal.get("live_channels") or []) or "live channels"
+    median = signal.get("asking_median")
+    sale = item.get("effective_price") or item.get("sale_price")
+    pts = min(found, 8) / 8 * 5
+    label = f"Salepoints: {found} live asking listing{'s' if found != 1 else ''} on {channels}"
+    if median is not None:
+        label += f", asking about ${median:,.2f}"
+        if sale is not None and sale <= median:
+            pts += 3
+            label += " — priced at or under the asking median"
+        elif sale is not None:
+            pts -= 2
+            label += " — priced over the asking median"
+    return pts, label
+
+
 def probability_of_sale(item: dict, profile: dict, buyer_count: int,
                         search_count: int,
                         strategy: ProbabilityStrategy = DEFAULT_STRATEGY,
-                        trend_signal: dict | None = None) -> dict:
+                        trend_signal: dict | None = None,
+                        salepoint_signal: dict | None = None) -> dict:
     """Probability rating from previous-sale trends + buyer demand.
 
     Weights: recorded-sale evidence 35, price fit vs typical buyer
@@ -197,7 +224,10 @@ def probability_of_sale(item: dict, profile: dict, buyer_count: int,
 
     trend_pts, trend_label = trend_points(trend_signal, strategy)
     indicators.append(trend_label)
-    pct = round(max(5, min(95, evidence + fit + demand + gate_pts + trend_pts)))
+    sale_pts, sale_label = salepoint_points(item, salepoint_signal)
+    if sale_label:
+        indicators.append(sale_label)
+    pct = round(max(5, min(95, evidence + fit + demand + gate_pts + trend_pts + sale_pts)))
     rating = ("Strong chance" if pct >= 75 else "Good chance" if pct >= 55
               else "Fair chance" if pct >= 35 else "Weak chance")
     profit = item.get("profit")
@@ -213,7 +243,8 @@ def enrich_scored(item: dict, all_items: list[dict], buyers: list[dict],
                   searches: list[dict], fee_rate: float,
                   index: dict | None = None,
                   strategy: ProbabilityStrategy = DEFAULT_STRATEGY,
-                  trend_signal: dict | None = None) -> dict:
+                  trend_signal: dict | None = None,
+                  salepoint_signal: dict | None = None) -> dict:
     out = dict(item)
     profile = sales_profile(item, all_items, index=index)
     item_buyers = [b for b in buyers if b.get("item_id") == item.get("id")]
@@ -224,8 +255,10 @@ def enrich_scored(item: dict, all_items: list[dict], buyers: list[dict],
         profile = {**profile, "google_trend": trend_signal}
     out["sales_profile"] = profile
     out["trend_signal"] = trend_signal
+    out["salepoint_signal"] = salepoint_signal
     out.update(probability_of_sale(item, profile, len(item_buyers),
-                                   len(item_searches), strategy, trend_signal))
+                                   len(item_searches), strategy, trend_signal,
+                                   salepoint_signal))
     return out
 
 
@@ -236,7 +269,8 @@ def trend_keyword(item: dict) -> str:
 def score_many(items: list[dict], buyers: list[dict], searches: list[dict],
                fee_rate: float,
                strategy: ProbabilityStrategy = DEFAULT_STRATEGY,
-               trend_signals: dict | None = None) -> list[dict]:
+               trend_signals: dict | None = None,
+               salepoint_signals: dict | None = None) -> list[dict]:
     """Score a whole board efficiently: one profile index, buyers and
     searches indexed by item once — O(items + comps + buyers)."""
     index = build_profile_index(items)
@@ -250,7 +284,8 @@ def score_many(items: list[dict], buyers: list[dict], searches: list[dict],
         enrich_scored(item, items, buyers_by_item.get(item.get("id"), []),
                       searches_by_item.get(item.get("id"), []), fee_rate,
                       index=index, strategy=strategy,
-                      trend_signal=(trend_signals or {}).get(trend_keyword(item)))
+                      trend_signal=(trend_signals or {}).get(trend_keyword(item)),
+                      salepoint_signal=(salepoint_signals or {}).get(item.get("id")))
         for item in items
     ]
 

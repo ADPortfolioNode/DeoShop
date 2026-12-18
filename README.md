@@ -34,6 +34,17 @@ signals cache for 24 hours, scoring reads cache only, refresh is one
 explicit attempt, and no signal means neutral trend points with the
 score from recorded sales only — trend data is never faked.
 
+**Real-world salepoints** (Deo, 2026-12-18): "Where it sells" searches
+the real channels a product sells on. Live asking-price evidence comes
+from OfferUp + Poshmark public search (verified 2026-12-18); eBay sold
+prices need an API key, and Facebook Marketplace (login-walled),
+Mercari / Craigslist / Etsy (HTTP 403) and Walmart (HTTP 412) block
+automated reads — those channels show a search link to open by hand
+with honest status, never a guessed price. Each channel shows asking
+median/band, typical-fee estimate, and net keep after fees + buy-in
+(before shipping). Cached evidence (6 hours) feeds the chance-it-sells
+score; no search means no change to the score.
+
 ## Patterns and pillars
 
 - Strategy: scoring weights (`ProbabilityStrategy`) and source
@@ -96,9 +107,9 @@ Retail dashboard, pricing rule, API, port resolution, real boot check.
 
 ## What it does NOT do (V2)
 
-- Live marketplace search / live buyer results. Buyer-search requests
-  are recorded; no live marketplace API is called and no buyers are
-  invented.
+- Live buyer results. Buyer-search requests are recorded and no buyers
+  are invented; live salepoint asking prices come only from the public
+  OfferUp/Poshmark search pages above.
 - Real email or messaging to buyers/sellers.
 - Docker boot verified on this VM (containers cannot run here) — Docker
   files ship untested; native boot is the verified path here.

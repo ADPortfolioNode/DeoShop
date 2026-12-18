@@ -289,3 +289,9 @@ input:focus, select:focus, textarea:focus {
   }
   .meter-fill { width: var(--w, 0%); }
 }
+
+/* --- Real-world salepoints (Deo 2026-12-18): noir channel cards,
+   color only where money/evidence pops. --- */
+.salepoint-card { animation: deal-in 0.5s var(--ease-out) both; }
+.salepoint-card a { color: var(--paper); text-decoration-color: var(--blood); text-underline-offset: 3px; }
+.salepoint-card a:hover { color: #fff; text-shadow: 0 0 12px var(--blood-glow); }
