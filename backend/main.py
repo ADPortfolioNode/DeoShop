@@ -57,6 +57,10 @@ class ItemIn(BaseModel):
     negotiated_price: float | None = None
     estimated_days_to_return: int | None = None
     notes: str = ""
+    # Noir catalog (Deo 2026-12-18): sort/filter/categorize fields.
+    description: str = ""
+    tags: list[str] = []
+    meta: dict = {}
     seed: bool = False
 
 
@@ -74,6 +78,9 @@ class ItemPatch(BaseModel):
     negotiated_price: float | None = None
     estimated_days_to_return: int | None = None
     notes: str | None = None
+    description: str | None = None
+    tags: list[str] | None = None
+    meta: dict | None = None
 
 
 class BuyerIn(BaseModel):

@@ -1,4 +1,49 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
+import { SORTS, applyCatalog, facets } from "./catalog.js";
+
+/* Sin City shell, COLOR products (Deo 2026-12-18): the website is
+   black-and-white; each product pops in full color. With no photo yet,
+   a color stage + big product symbol stands in — never a fake photo. */
+const CATEGORY_ART = [
+  [/furniture|sofa|chair|table|shelf|desk|bed/i, "🛋️", "linear-gradient(140deg,#f59e0b,#ef4444 55%,#7c2d12)"],
+  [/electronic|console|game|phone|computer|tv|audio/i, "🎮", "linear-gradient(140deg,#22d3ee,#2563eb 55%,#1e1b4b)"],
+  [/camera|lens|photo/i, "📷", "linear-gradient(140deg,#facc15,#f97316 55%,#831843)"],
+  [/cloth|shoe|sneaker|fashion|bag|watch|jewel/i, "👟", "linear-gradient(140deg,#f472b6,#a855f7 55%,#312e81)"],
+  [/bike|car|tool|sport|fitness/i, "🚲", "linear-gradient(140deg,#4ade80,#0d9488 55%,#052e2b)"],
+  [/book|music|vinyl|instrument/i, "🎸", "linear-gradient(140deg,#fb7185,#dc2626 55%,#450a0a)"],
+  [/toy|kid|baby/i, "🧸", "linear-gradient(140deg,#fde047,#fb923c 55%,#9a3412)"],
+  [/kitchen|home|garden/i, "🍳", "linear-gradient(140deg,#a3e635,#16a34a 55%,#052e16)"],
+];
+function productArt(item) {
+  const text = `${item.category || ""} ${item.title || ""}`;
+  for (const [re, icon, bg] of CATEGORY_ART) if (re.test(text)) return { icon, bg };
+  return { icon: "🛍️", bg: "linear-gradient(140deg,#e879f9,#7c3aed 55%,#1e1b4b)" };
+}
+function ProductStage({ item, hero }) {
+  const art = productArt(item);
+  const photo = item.photos && item.photos.length > 0 ? item.photos[0] : null;
+  return (
+    <span className={hero ? "detail-hero" : "card-stage"} style={{ background: art.bg }}>
+      {photo ? <img src={photo} alt={item.title} /> : <span className="card-art" aria-hidden="true">{art.icon}</span>}
+      {!hero && <span className="card-price-tag">{money(item.sale_price)}</span>}
+      {hero && (
+        <span className="detail-hero-text">
+          <h2>{item.title}</h2>
+          <span className="card-sub">{item.category || "Product"} · {item.location || "—"} · sale {money(item.sale_price)}</span>
+        </span>
+      )}
+    </span>
+  );
+}
+function Meter({ label, pct, hot }) {
+  const w = Math.max(0, Math.min(100, Number(pct) || 0));
+  return (
+    <span className="meter">
+      <span className="meter-head"><span>{label}</span><b>{Math.round(w)}%</b></span>
+      <span className="meter-track"><span className={"meter-fill" + (hot ? " hot" : "")} style={{ "--w": w + "%" }} /></span>
+    </span>
+  );
+}
 
 const money = (n) =>
   n === null || n === undefined ? "—" : "$" + Number(n).toFixed(2);
@@ -19,12 +64,10 @@ async function api(path, opts) {
   return res.json();
 }
 
-function ItemCard({ item, onOpen }) {
+function ItemCard({ item, onOpen, index = 0 }) {
   return (
-    <button className="card" onClick={() => onOpen(item)}>
-      {item.photos && item.photos.length > 0 && (
-        <img className="card-thumb" src={item.photos[0]} alt="" />
-      )}
+    <button className="card" style={{ animationDelay: Math.min(index, 11) * 60 + "ms" }} onClick={() => onOpen(item)}>
+      <ProductStage item={item} />
       <span className="card-body">
         <span className="card-top">
           <span className="card-title">{item.title}</span>
@@ -52,7 +95,13 @@ function ItemCard({ item, onOpen }) {
           <span className={"gate gate-" + item.gate.replaceAll(" ", "-")}>{GATE_LABEL[item.gate] || item.gate}</span>
         </span>
         {item.probability_pct !== undefined && (
-          <span className="card-sub">{item.rating} — {item.probability_pct}% chance · likely profit {money(item.likely_profit)}</span>
+          <>
+            <Meter label={`${item.rating} it sells`} pct={item.probability_pct} hot={item.probability_pct >= 70} />
+            <span className="card-sub">Likely profit <b>{money(item.likely_profit)}</b> — profit × chance</span>
+          </>
+        )}
+        {item.tags && item.tags.length > 0 && (
+          <span className="tag-row">{item.tags.slice(0, 4).map((t) => <span className="mini-tag" key={t}>#{t}</span>)}</span>
         )}
       </span>
     </button>
@@ -123,8 +172,8 @@ function ItemDetail({ item, config, onBack, onChanged }) {
   const seller = config?.seller || {};
   return (
     <div className="detail-card">
-      <button className="btn" onClick={onBack}>← Back to list</button>
-      <h2>{item.title}</h2>
+      <button className="btn" onClick={onBack}>← Back to products</button>
+      <ProductStage item={item} hero />
       {item.seed && <p className="demo-tag">DEMO DATA — not a real listing. Replace with your own finds.</p>}
       {item.photos && item.photos.length > 0 ? (
         <div className="photos">
@@ -133,7 +182,11 @@ function ItemDetail({ item, config, onBack, onChanged }) {
           ))}
         </div>
       ) : (
-        <p className="muted">No photos yet — add photo URLs when you list the item.</p>
+        <p className="muted">No photos yet — the color stage above stands in. Add photo URLs when you list the product and they show here in full color.</p>
+      )}
+      {item.description && <p>{item.description}</p>}
+      {item.tags && item.tags.length > 0 && (
+        <p className="tag-row">{item.tags.map((t) => <span className="mini-tag" key={t}>#{t}</span>)}</p>
       )}
       <dl className="meta">
         <div><dt>Condition</dt><dd>{item.condition || "—"}</dd></div>
@@ -149,6 +202,9 @@ function ItemDetail({ item, config, onBack, onChanged }) {
         <div><dt>ROI</dt><dd>{item.roi_label === "free" ? "FREE — no money in" : item.roi === null ? "—" : (item.roi * 100).toFixed(0) + "%"}</dd></div>
         <div><dt>Days to return</dt><dd>{item.estimated_days_to_return ?? "—"}</dd></div>
         <div><dt>Gate</dt><dd>{GATE_LABEL[item.gate] || item.gate}</dd></div>
+        {item.meta && Object.entries(item.meta).map(([k, v]) => (
+          <div key={k}><dt>{k}</dt><dd>{String(v)}</dd></div>
+        ))}
         {item.probability_pct !== undefined && (
           <>
             <div><dt>Chance it sells</dt><dd><b>{item.rating} — {item.probability_pct}%</b></dd></div>
@@ -346,7 +402,81 @@ function ConfigView({ config, onSaved }) {
    ConciergeShopper loop: free products first, profit after sale,
    Hustle Concierge ranking. Plain words, big numbers. */
 
+function useCatalog(items) {
+  const [query, setQuery] = useState("");
+  const [category, setCategory] = useState("");
+  const [tag, setTag] = useState("");
+  const [freeOnly, setFreeOnly] = useState(false);
+  const [sort, setSort] = useState("likely");
+  const f = useMemo(() => facets(items), [items]);
+  const shown = useMemo(
+    () => applyCatalog(items, { query, category, tag, freeOnly, sort }),
+    [items, query, category, tag, freeOnly, sort]
+  );
+  return { query, setQuery, category, setCategory, tag, setTag, freeOnly, setFreeOnly, sort, setSort, facets: f, shown };
+}
+
+function CatalogBar({ cat, total }) {
+  return (
+    <div className="catalog-bar">
+      <div className="catalog-row">
+        <label>Search products
+          <input value={cat.query} onChange={(e) => cat.setQuery(e.target.value)}
+            placeholder="Try: lens, wood, free, Queens…" aria-label="Search by title, description, meta or tags" />
+        </label>
+        <label style={{ flex: "0 1 260px" }}>Sort by
+          <select value={cat.sort} onChange={(e) => cat.setSort(e.target.value)} aria-label="Sort products">
+            {SORTS.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+          </select>
+        </label>
+      </div>
+      {cat.facets.categories.length > 0 && (
+        <div className="chip-row">
+          <span className="chip-label">Category</span>
+          <button className={"chip" + (!cat.category ? " on" : "")} onClick={() => cat.setCategory("")}>All <span className="n">{total}</span></button>
+          {cat.facets.categories.map((c) => (
+            <button key={c.name} className={"chip" + (cat.category === c.name ? " on" : "")}
+              onClick={() => cat.setCategory(cat.category === c.name ? "" : c.name)}>
+              {c.name} <span className="n">{c.count}</span>
+            </button>
+          ))}
+          <button className={"chip" + (cat.freeOnly ? " on" : "")} onClick={() => cat.setFreeOnly(!cat.freeOnly)}>Free only</button>
+        </div>
+      )}
+      {cat.facets.tags.length > 0 && (
+        <div className="chip-row">
+          <span className="chip-label">Tags</span>
+          {cat.facets.tags.slice(0, 12).map((t) => (
+            <button key={t.name} className={"chip" + (cat.tag === t.name ? " on" : "")}
+              onClick={() => cat.setTag(cat.tag === t.name ? "" : t.name)}>
+              #{t.name} <span className="n">{t.count}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      <p className="catalog-count">Showing {cat.shown.length} of {total} products. Tap a product to open its page.</p>
+    </div>
+  );
+}
+
+function ProductGrid({ cat, onOpen }) {
+  if (cat.shown.length === 0) {
+    return (
+      <div className="empty-state">
+        <span className="card-art" aria-hidden="true">🕵️</span>
+        <p>No products match that. Clear the search or tap a different category.</p>
+      </div>
+    );
+  }
+  return (
+    <div className="cards">
+      {cat.shown.map((it, i) => <ItemCard key={it.id} item={it} index={i} onOpen={onOpen} />)}
+    </div>
+  );
+}
+
 function RetailDashboard({ dash, onOpen, onAdd }) {
+  const cat = useCatalog(dash ? dash.items : []);
   if (!dash) return <p className="muted">Loading your shop…</p>;
   const c = dash.counts;
   const t = dash.totals;
@@ -368,9 +498,8 @@ function RetailDashboard({ dash, onOpen, onAdd }) {
       {c.demo_items > 0 && (
         <p className="muted">{c.demo_items} DEMO products shown so you can see the math — add your own finds and delete the demos.</p>
       )}
-      <div className="cards">
-        {dash.items.map((it) => <ItemCard key={it.id} item={it} onOpen={onOpen} />)}
-      </div>
+      <CatalogBar cat={cat} total={dash.items.length} />
+      <ProductGrid cat={cat} onOpen={onOpen} />
       {dash.items.length === 0 && (
         <div>
           <p className="muted">No products yet. Add your first find — free is best.</p>
@@ -384,7 +513,7 @@ function RetailDashboard({ dash, onOpen, onAdd }) {
 const EMPTY_ITEM = {
   title: "", category: "", condition: "", location: "", source: "",
   buy_in: "", requested_price: "", market_max: "",
-  estimated_days_to_return: "", photo_url: "", notes: "",
+  estimated_days_to_return: "", photo_url: "", notes: "", description: "", tags: "",
 };
 
 function AddProduct({ onSaved }) {
@@ -409,6 +538,8 @@ function AddProduct({ onSaved }) {
           estimated_days_to_return: num(draft.estimated_days_to_return),
           photos: draft.photo_url.trim() ? [draft.photo_url.trim()] : [],
           notes: draft.notes,
+          description: draft.description,
+          tags: draft.tags.split(",").map((t) => t.trim().replace(/^#/, "")).filter(Boolean),
         }),
       });
       setDraft(EMPTY_ITEM);
@@ -437,6 +568,8 @@ function AddProduct({ onSaved }) {
       {field("Most it sold for before ($)", "market_max", "from sold listings, not asking prices")}
       {field("Days until the money is back", "estimated_days_to_return")}
       <label>Photo link<input value={draft.photo_url} onChange={(e) => set("photo_url", e.target.value)} placeholder="https://…" /></label>
+      <label>Description<input value={draft.description} onChange={(e) => set("description", e.target.value)} placeholder="What a buyer should know" /></label>
+      <label>Tags (comma separated)<input value={draft.tags} onChange={(e) => set("tags", e.target.value)} placeholder="wood, free, pickup" /></label>
       <label>Notes<input value={draft.notes} onChange={(e) => set("notes", e.target.value)} /></label>
       <button className="btn primary" onClick={save}>Save product</button>
       {msg && <p className="muted">{msg}</p>}
@@ -478,6 +611,8 @@ export default function App() {
     }
   }, [dash]);
 
+  const findCat = useCatalog(items);
+  const hustleCat = useCatalog(hustle ? hustle.items : []);
   const openItem = (item) => setOpen(item);
   const closeAndRefresh = async () => { setOpen(null); await refresh(); };
   const go = (next) => { setTab(next); setOpen(null); };
@@ -510,17 +645,15 @@ export default function App() {
           <div>
             <h2>Hustle Concierge</h2>
             <p className="muted">{hustle?.rule}</p>
-            <div className="cards">
-              {hustle && hustle.items.map((it) => <ItemCard key={it.id} item={it} onOpen={openItem} />)}
-            </div>
+            <CatalogBar cat={hustleCat} total={hustle ? hustle.items.length : 0} />
+            <ProductGrid cat={hustleCat} onOpen={openItem} />
           </div>
         ) : (
           <div>
             <h2>Find — products</h2>
-            <p className="muted">Free products first, then highest profit. Demo products are labelled — replace them with your own finds.</p>
-            <div className="cards">
-              {items.map((it) => <ItemCard key={it.id} item={it} onOpen={openItem} />)}
-            </div>
+            <p className="muted">Search, sort and filter by category, title, description, meta and tags. Demo products are labelled — replace them with your own finds.</p>
+            <CatalogBar cat={findCat} total={items.length} />
+            <ProductGrid cat={findCat} onOpen={openItem} />
             {items.length === 0 && <p className="muted">No products yet. Add your first find in the Add tab.</p>}
           </div>
         )}
