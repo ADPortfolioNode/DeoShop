@@ -367,3 +367,4 @@ input:focus, select:focus, textarea:focus {
   border-radius: 10px; padding: 12px; color: var(--paper); font: inherit; }
 .flip-toggle { display: flex; gap: 10px; align-items: flex-start; margin: 12px 0; cursor: pointer; }
 .flip-toggle input[type="checkbox"] { width: 22px; height: 22px; flex: 0 0 22px; margin-top: 2px; }
+.step-head { width: 100%; text-align: left; font-size: 22px; padding: 14px; margin-bottom: 12px; }
