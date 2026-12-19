@@ -32,8 +32,10 @@ def test_compose_frontend_proxy_uses_container_port():
     assert "- DEOSHOP_BE_PORT=5009" in text
     frontend = text.split("frontend:")[1]
     assert "${DEOSHOP_BE_PORT" not in frontend
-    # Host side still bumps; container side stays 5009.
-    assert '"${DEOSHOP_BE_PORT:-5009}:5009"' in text
+    # Host side still bumps; container side stays 5009. The backend host
+    # port is loopback-only (WiFi phone link goes through the frontend
+    # proxy; the backend is never exposed directly on the LAN).
+    assert '"127.0.0.1:${DEOSHOP_BE_PORT:-5009}:5009"' in text
 
 
 def _pkill_pattern():

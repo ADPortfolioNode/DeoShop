@@ -8,7 +8,10 @@ services:
     volumes:
       - deoshop-data:/data
     ports:
-      - "${DEOSHOP_BE_PORT:-5009}:5009"
+      # Loopback only: the backend (admin/ledger endpoints included) is
+      # never exposed directly on the LAN. The phone reaches it through
+      # the frontend /api proxy, like the browser on this computer does.
+      - "127.0.0.1:${DEOSHOP_BE_PORT:-5009}:5009"
   frontend:
     build:
       context: .
@@ -23,7 +26,10 @@ services:
       - DEOSHOP_FE_PORT=3009
       - DEOSHOP_BE_HOST=backend
     ports:
-      - "${DEOSHOP_FE_PORT:-3009}:3009"
+      # All interfaces, so the phone link start.sh prints
+      # (http://<lan-ip>:<frontend-port>, same WiFi) actually opens.
+      # Anyone on the same WiFi can open it too — trusted networks only.
+      - "0.0.0.0:${DEOSHOP_FE_PORT:-3009}:3009"
     depends_on:
       - backend
 
