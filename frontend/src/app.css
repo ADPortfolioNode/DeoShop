@@ -295,3 +295,32 @@ input:focus, select:focus, textarea:focus {
 .salepoint-card { animation: deal-in 0.5s var(--ease-out) both; }
 .salepoint-card a { color: var(--paper); text-decoration-color: var(--blood); text-underline-offset: 3px; }
 .salepoint-card a:hover { color: #fff; text-shadow: 0 0 12px var(--blood-glow); }
+
+/* --- Workflow search (Deo 2026-12-18): one prominent noir search,
+   steps tick in plain words, keep ranking pops in color. --- */
+.workflow-search {
+  border: 2px solid var(--paper); border-radius: 14px; padding: 18px;
+  margin: 0 0 22px; background: #0a0a0a;
+  box-shadow: 0 0 0 1px #000, 0 0 24px rgba(255,255,255,.08);
+  animation: deal-in 0.5s var(--ease-out) both;
+}
+.workflow-search h2 { margin-top: 0; font-size: 28px; }
+.workflow-row { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; }
+.workflow-query { flex: 1 1 280px; }
+.workflow-buyin { flex: 0 1 150px; }
+.workflow-query input { font-size: 20px; padding: 14px; }
+.workflow-go { font-size: 18px; padding: 14px 22px; }
+.workflow-steps { list-style: none; padding: 0; margin: 16px 0; display: grid; gap: 8px; }
+.workflow-step { display: flex; gap: 10px; align-items: center; opacity: .45; transition: opacity .3s; }
+.workflow-step.working, .workflow-step.done { opacity: 1; }
+.step-mark {
+  width: 28px; height: 28px; border-radius: 50%; flex: 0 0 28px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 2px solid var(--paper); font-weight: 700;
+}
+.workflow-step.done .step-mark { background: #16a34a; border-color: #16a34a; color: #fff; }
+.workflow-step.working .step-mark { box-shadow: 0 0 14px var(--blood-glow); }
+.keep-rank { display: grid; gap: 8px; padding-left: 22px; }
+.keep-rank li { display: flex; gap: 12px; justify-content: space-between; align-items: center; flex-wrap: wrap; }
+.keep-rank li.unpriced { opacity: .65; }
+.keep-rank a { color: var(--paper); text-decoration-color: var(--blood); text-underline-offset: 3px; }

@@ -13,7 +13,7 @@ from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from . import audit_ledger, hustle, salepoints, scoring, sources as source_adapters, store, trends
+from . import audit_ledger, hustle, salepoints, scoring, sources as source_adapters, store, trends, workflow
 from .repository import BuyerRepository, ConfigRepository, ItemRepository, SearchRepository
 
 items_repo = ItemRepository()
@@ -24,7 +24,7 @@ trend_service = trends.TrendService()
 salepoint_service = salepoints.SalepointService()
 
 APP_NAME = "DeoShop"
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 
 app = FastAPI(title=APP_NAME)
 app.add_middleware(
@@ -498,3 +498,39 @@ def item_salepoints_search(item_id: str):
                                 "listings_found": result["evidence"]["listings_found"],
                                 "live_channels": result["evidence"]["live_channels"]})
     return {**result, "item_id": item_id, "from_cache": False}
+
+
+# --- Workflow search (Deo 2026-12-18) ---
+# One prominent search runs the whole workflow: your catalog +
+# real-world salepoints + scoring, ranked by what you keep.
+
+
+class WorkflowSearchIn(BaseModel):
+    query: str
+    buy_in: float = 0
+
+
+@app.post("/api/workflow/search")
+def workflow_search(body: WorkflowSearchIn):
+    query = body.query.strip()
+    if not query:
+        raise HTTPException(400, "type what the product is first")
+    # Step 1: your catalog. Step 2: live salepoints (one attempt per
+    # live channel, honest badges for the rest). Step 3: re-score so
+    # the chance it sells uses the fresh evidence from cache.
+    salepoint_result = salepoint_service.search(query, body.buy_in)
+    matches = workflow.match_catalog(_scored(items_repo.list_enriched()), query)
+    ranked = workflow.rank_by_keep(matches, salepoint_result)
+    audit_ledger.record("user", "workflow_searched", "workflow", query,
+                        detail={"catalog_matches": len(matches),
+                                "listings_found": salepoint_result["evidence"]["listings_found"],
+                                "live_channels": salepoint_result["evidence"]["live_channels"]})
+    return {
+        "query": query, "buy_in": body.buy_in,
+        "steps": workflow.steps(query, matches, salepoint_result, ranked),
+        "verdict": workflow.verdict(query, matches, salepoint_result, ranked),
+        "catalog_matches": matches,
+        "ranked_by_keep": ranked,
+        "salepoints": salepoint_result,
+        "note": "Asking prices are not sold prices. Net keep is after typical fees and your buy-in, before shipping. Blocked channels open by hand — no price is guessed.",
+    }
