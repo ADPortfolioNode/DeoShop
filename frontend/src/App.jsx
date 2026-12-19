@@ -616,6 +616,124 @@ function ProductGrid({ cat, onOpen }) {
   );
 }
 
+
+/* --- Workflow search (Deo 2026-12-18) ---
+   One prominent search runs the whole workflow: type a product and
+   DeoShop searches your shop, searches where it sells, scores the
+   chance, and ranks every way to sell by what you keep. Plain steps
+   tick as it works; no dead ends. */
+const WORKFLOW_STEPS = [
+  "Search your shop",
+  "Search where it sells",
+  "Score the chance it sells",
+  "Rank by what you keep",
+];
+
+function WorkflowSearch({ onOpen, onAdd }) {
+  const [query, setQuery] = useState("");
+  const [buyIn, setBuyIn] = useState("");
+  const [result, setResult] = useState(null);
+  const [msg, setMsg] = useState("");
+  const [working, setWorking] = useState(0); // steps ticked so far
+
+  const search = async () => {
+    if (!query.trim()) { setMsg("Type what the product is first — one search does the rest."); return; }
+    setMsg("");
+    setResult(null);
+    setWorking(1);
+    const ticker = setInterval(() => setWorking((w) => Math.min(w + 1, WORKFLOW_STEPS.length)), 900);
+    try {
+      const res = await api("/api/workflow/search", {
+        method: "POST",
+        body: JSON.stringify({ query: query.trim(), buy_in: buyIn === "" ? 0 : Number(buyIn) }),
+      });
+      setResult(res);
+      setWorking(WORKFLOW_STEPS.length + 1);
+    } catch (e) {
+      setMsg("Search could not finish: " + e.message + " — try again, or open Where it sells.");
+      setWorking(0);
+    } finally {
+      clearInterval(ticker);
+    }
+  };
+
+  const stepState = (i) => {
+    if (result) return "done";
+    if (working > i + 1) return "done";
+    if (working === i + 1) return "working";
+    return "waiting";
+  };
+
+  return (
+    <section className="workflow-search" aria-label="Search the whole workflow">
+      <h2>🔎 What are you selling?</h2>
+      <p className="muted">
+        One search does the whole job: your shop, real places it sells, the chance it
+        sells, and every way to sell ranked by what you keep.
+      </p>
+      <div className="workflow-row">
+        <label className="workflow-query">Product
+          <input value={query} onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") search(); }}
+            placeholder="Wooden bookshelf" aria-label="Product to search the whole workflow for" />
+        </label>
+        <label className="workflow-buyin">You pay ($)
+          <input type="number" inputMode="decimal" value={buyIn}
+            onChange={(e) => setBuyIn(e.target.value)} placeholder="0 if free" />
+        </label>
+        <button className="btn primary workflow-go" onClick={search}>Search it all</button>
+      </div>
+      {msg && <p className="muted">{msg}</p>}
+      {(working > 0 || result) && (
+        <ol className="workflow-steps">
+          {WORKFLOW_STEPS.map((label, i) => (
+            <li key={label} className={"workflow-step " + stepState(i)}>
+              <span className="step-mark">{stepState(i) === "done" ? "✓" : stepState(i) === "working" ? "…" : i + 1}</span>
+              <span>
+                <b>{label}</b>
+                {result && result.steps[i] && <span className="card-sub"> — {result.steps[i].detail}</span>}
+              </span>
+            </li>
+          ))}
+        </ol>
+      )}
+      {result && (
+        <div>
+          <p className="concierge">🎯 {result.verdict}</p>
+          <h3>Best ways to sell — ranked by what you keep</h3>
+          <ol className="keep-rank">
+            {result.ranked_by_keep.map((r) => (
+              <li key={r.kind + "-" + r.key} className={r.keep === null ? "unpriced" : ""}>
+                <span>{r.plain}</span>
+                {r.keep !== null
+                  ? <b className={r.keep > 0 ? "good" : "error"}>{money(r.keep)} keep</b>
+                  : <span className="gate gate-review">{SALEPOINT_BADGE[r.status] || "OPEN BY HAND"}</span>}
+                {r.search_url && <> <a href={r.search_url} target="_blank" rel="noreferrer">Open ↗</a></>}
+              </li>
+            ))}
+          </ol>
+          {result.catalog_matches.length > 0 ? (
+            <>
+              <h3>Already in your shop</h3>
+              <div className="cards">
+                {result.catalog_matches.map((it, i) => <ItemCard key={it.id} item={it} index={i} onOpen={onOpen} />)}
+              </div>
+            </>
+          ) : (
+            <p className="muted">
+              Not in your shop yet. <button className="btn" onClick={onAdd}>Add this product</button>{" "}
+              and its chance it sells will use the prices above.
+            </p>
+          )}
+          <h3>Where it sells — every salepoint</h3>
+          <SalepointResults result={result.salepoints} />
+          <p className="muted">{result.note}</p>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function RetailDashboard({ dash, onOpen, onAdd }) {
   const cat = useCatalog(dash ? dash.items : []);
   if (!dash) return <p className="muted">Loading your shop…</p>;
@@ -623,6 +741,7 @@ function RetailDashboard({ dash, onOpen, onAdd }) {
   const t = dash.totals;
   return (
     <div>
+      <WorkflowSearch onOpen={onOpen} onAdd={onAdd} />
       <h2>Your shop</h2>
       <p className="concierge">🤝 {dash.rule}</p>
       <div className="stat-grid">
