@@ -1159,7 +1159,7 @@ function StainlessAutoload({ onLoaded }) {
       });
       setState(res);
       setMsg(res.plain || "");
-      if (res.fetched && res.counts && (res.counts.added > 0 || res.counts.updated > 0) && onLoaded) onLoaded();
+      if (onLoaded && (res.products_in_catalog > 0 || res.fetched)) onLoaded();
     } catch (e) {
       setMsg("Your store products could not load just now — tap Refresh from my store to try again.");
     } finally { setBusy(false); }
@@ -1241,20 +1241,85 @@ function SourceMenu({ onLoaded }) {
             target="_blank" rel="noreferrer">Open Google Shopping ↗</a>
         </div>
       )}
-      {on.stainless && <StainlessAutoload onLoaded={onLoaded} />}
-      {on.free && <ResaleStart />}
+      {on.stainless && <p className="concierge">🛍️ Your store products load at the top of Step 1 — look for “Get products”.</p>}
+      {on.free && <p className="concierge">🆓 Free sources search from the “Get products” box at the top of Step 1.</p>}
     </section>
   );
 }
 
-function WorkflowHome({ dash, onOpen, onAdd, onLoaded }) {
+/* --- Get products loader (Deo 2026-12-19: "I do not see search or
+   product loader, no products, only the form") ---
+   First thing in Step 1: one search box that searches live and adds,
+   your store autoloading on open with plain status, products right
+   below. The Add form is secondary — products come from search. */
+function ProductLoader({ count, onLoaded }) {
+  const [query, setQuery] = useState("");
+  const [status, setStatus] = useState("Loading your store products…");
+  const [busy, setBusy] = useState(false);
+  const loadStore = async (force) => {
+    setBusy(true);
+    setStatus(force ? "Checking your store…" : "Loading your store products…");
+    try {
+      const res = await api("/api/stainless/autoload", {
+        method: "POST", body: JSON.stringify({ force: !!force }),
+      });
+      setStatus(res.products_in_catalog > 0
+        ? res.products_in_catalog + " products from your store are loaded below. Search to add more."
+        : (res.plain || "No store products loaded yet — tap Load my store products."));
+      if (onLoaded) onLoaded();
+    } catch (e) {
+      setStatus("Store products could not load — tap Load my store products to try again. Search below still works.");
+    } finally { setBusy(false); }
+  };
+  useEffect(() => { loadStore(false); }, []);
+  const search = async () => {
+    if (!query.trim()) { setStatus("Type a product first — search finds it live and adds flippable ones below."); return; }
+    setBusy(true); setStatus("Searching live listings for “" + query.trim() + "”…");
+    try {
+      const res = await api("/api/deliverable/find", {
+        method: "POST", body: JSON.stringify({ query: query.trim(), max_price: null }),
+      });
+      setStatus(res.verdict || "Search done — products are below.");
+      if (onLoaded) onLoaded();
+    } catch (e) {
+      setStatus("Search could not finish: " + e.message + " — try plainer words.");
+    } finally { setBusy(false); }
+  };
+  return (
+    <section className="workflow-search get-products" aria-label="Get products search and loader">
+      <h3>🔎 Get products — search, or load your store</h3>
+      <p className="concierge" aria-live="polite">{status}</p>
+      <div className="workflow-row">
+        <label className="workflow-query">Search products to flip
+          <input value={query} onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") search(); }}
+            placeholder="Wooden bookshelf" aria-label="Search products to flip" />
+        </label>
+        <button className="btn primary workflow-go" onClick={search} disabled={busy}>
+          {busy ? "Working…" : "Search & add products"}</button>
+        <button className="btn workflow-go" onClick={() => loadStore(true)} disabled={busy}>
+          Load my store products</button>
+      </div>
+      <p className="muted">{count} products in your shop right now, shown right below.
+        Search adds live finds automatically — no form needed. The Add tab is
+        only for typing in a product by hand.</p>
+    </section>
+  );
+}
+
+function WorkflowHome({ dash, error, onOpen, onAdd, onLoaded }) {
   const [step, setStep] = useState(1);
   const [selected, setSelected] = useState([]);
   const [selMsg, setSelMsg] = useState("");
   const toggleSel = (id) => setSelected((cur) =>
     cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]);
   const cat = useCatalog(dash ? dash.items : []);
-  if (!dash) return <p className="muted">Loading your shop…</p>;
+  if (!dash) return (
+    <div><h2>Flip workflow</h2>
+      <p className="concierge">{error
+        ? "Your shop could not load: " + error + " — check the backend is running, then refresh this page."
+        : "Loading your shop and your store products…"}</p>
+    </div>);
   const c = dash.counts; const t = dash.totals;
   const head = (n, title, sub) => (
     <button className="btn step-head" aria-expanded={step === n}
@@ -1276,14 +1341,24 @@ function WorkflowHome({ dash, onOpen, onAdd, onLoaded }) {
       <section className="workflow-search" aria-label="Step 1 find items">
         {head(1, "Find items", "autoload menu: Google, your store, free sources")}
         {step === 1 && (<div>
-          <SourceMenu onLoaded={onLoaded} />
-          <DeliverableFind onOpen={onOpen} onChanged={onLoaded} />
-          <WorkflowSearch onOpen={onOpen} onAdd={onAdd} />
-          <h3>Items menu — tap a product, then Step 2 finds its buyers</h3>
-          <CatalogBar cat={cat} total={dash.items.length} />
-          <ProductGrid cat={cat} onOpen={onOpen} />
+          <ProductLoader count={dash.items.length} onLoaded={onLoaded} />
+          <h3>Your products — tap one, then Step 2 finds its buyers</h3>
+          {dash.items.length === 0 ? (
+            <p className="concierge">No products yet — your store is loading above.
+              If this stays empty, tap “Load my store products” or type a product
+              in the search box and tap “Search &amp; add products”. No form needed.</p>
+          ) : (<>
+            <CatalogBar cat={cat} total={dash.items.length} />
+            <ProductGrid cat={cat} onOpen={onOpen} />
+          </>)}
           <button className="btn primary" onClick={() => setStep(2)}>
             Done finding — go to Step 2: Select items →</button>
+          <h3>More ways to find items</h3>
+          <SourceMenu onLoaded={onLoaded} />
+          <StainlessAutoload onLoaded={onLoaded} />
+          <ResaleStart />
+          <DeliverableFind onOpen={onOpen} onChanged={onLoaded} />
+          <WorkflowSearch onOpen={onOpen} onAdd={onAdd} />
         </div>)}
       </section>
       <section className="workflow-search" aria-label="Step 2 select items">
@@ -1385,7 +1460,7 @@ const EMPTY_ITEM = {
   estimated_days_to_return: "", photo_url: "", notes: "", description: "", tags: "",
 };
 
-function AddProduct({ onSaved }) {
+function AddProduct({ onSaved, onFind }) {
   const [draft, setDraft] = useState(EMPTY_ITEM);
   const [msg, setMsg] = useState("");
   const set = (k, v) => setDraft({ ...draft, [k]: v });
@@ -1425,7 +1500,11 @@ function AddProduct({ onSaved }) {
   );
   return (
     <div>
-      <h2>Add a product</h2>
+      <h2>Add a product by hand</h2>
+      <p className="concierge">Most products should come from search, not this form.
+        On the home tab, “Get products” searches live and loads your store
+        automatically. Use this form only for a product you already found.</p>
+      {onFind && <button className="btn primary" onClick={onFind}>← Search &amp; load products instead</button>}
       <p className="muted">Free or cheap in, sold for more. The shop works out the profit for you.</p>
       <label>What is it?<input value={draft.title} onChange={(e) => set("title", e.target.value)} placeholder="Wooden bookshelf" /></label>
       <label>Category<input value={draft.category} onChange={(e) => set("category", e.target.value)} placeholder="Furniture" /></label>
@@ -1505,11 +1584,11 @@ export default function App() {
         {open ? (
           <ItemDetail item={open} config={config} onBack={() => setOpen(null)} onChanged={closeAndRefresh} />
         ) : tab === "home" ? (
-          <WorkflowHome dash={dash} onOpen={openItem} onAdd={() => go("add")} onLoaded={refresh} />
+          <WorkflowHome dash={dash} error={error} onOpen={openItem} onAdd={() => go("add")} onLoaded={refresh} />
         ) : tab === "products" ? (
           <RetailDashboard dash={dash} onOpen={openItem} onAdd={() => go("add")} onLoaded={refresh} />
         ) : tab === "add" ? (
-          <AddProduct onSaved={refresh} />
+          <AddProduct onSaved={refresh} onFind={() => go("home")} />
         ) : tab === "config" ? (
           <ConfigView config={config} onSaved={refresh} />
         ) : tab === "hustle" ? (
