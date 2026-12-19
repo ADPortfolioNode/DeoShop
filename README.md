@@ -92,26 +92,6 @@ port is held by another app. A stale DeoShop server is stopped instead and
 the port is kept. Data lives in `data/` as JSON — first run reads the
 labelled demo seed in `data/seed/`; your real finds replace it.
 
-On startup, next to the localhost link, `start.sh` prints a phone link:
-
-```
-Open on your phone (same WiFi): http://192.168.1.42:3009
-```
-
-(the address and the resolved frontend port are yours — if 3009 was held
-and the frontend bumped to 3010, the phone link says 3010). Open it on a
-phone on the same WiFi. If no WiFi address is found it says so plainly —
-"could not find your WiFi address — use the localhost link on this
-computer" — and never invents one. If detection picks the wrong address,
-set it yourself: `DEOSHOP_LAN_IP=192.168.1.42 ./start.sh`.
-
-**Anyone on the same WiFi can open that link too** — the frontend binds
-all interfaces and proxies `/api` to the backend, so the phone gets the
-full app. Only use it on a network you trust. The backend port itself is
-not exposed on the LAN (native binds 127.0.0.1; Docker publishes it on
-127.0.0.1 only) — admin/ledger endpoints are reached only through the
-frontend proxy, never directly.
-
 ## Test it
 
 ```
