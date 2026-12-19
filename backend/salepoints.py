@@ -274,6 +274,7 @@ def _wrap(query: str, buy_in: float, channels: list[dict], searched: bool) -> di
             "price_kind": "asking",
             "best_channel": best["label"] if best else None,
             "best_net_keep": best["net_keep_at_median"] if best else None,
+            "best_asking_median": best["asking_median"] if best else None,
         },
         "note": (
             "Asking prices are what sellers ask today, not proof of a sale. "

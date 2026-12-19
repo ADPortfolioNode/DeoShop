@@ -13,7 +13,7 @@ from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from . import audit_ledger, hustle, salepoints, scoring, sources as source_adapters, store, trends, workflow
+from . import audit_ledger, hustle, resale, salepoints, scoring, sources as source_adapters, store, trends, workflow
 from .repository import BuyerRepository, ConfigRepository, ItemRepository, SearchRepository
 
 items_repo = ItemRepository()
@@ -534,3 +534,58 @@ def workflow_search(body: WorkflowSearchIn):
         "salepoints": salepoint_result,
         "note": "Asking prices are not sold prices. Net keep is after typical fees and your buy-in, before shipping. Blocked channels open by hand — no price is guessed.",
     }
+
+
+# --- Highest-resale start board (Deo 2026-12-18) ---
+# DeoShop starts with the hunt: Craigslist + Facebook Marketplace
+# named first (hand-open links + paste-a-listing scoring; both block
+# automated reads / are login-walled, verified 2026-12-18), ranked
+# board from live OfferUp/Poshmark categories, highest keep first.
+
+
+@app.get("/api/resale/board")
+def resale_board():
+    """Cached board only — no network until Search live is tapped."""
+    return {**resale.board(salepoint_service, refresh=False),
+            "ranked_pastes": resale.list_pastes()}
+
+
+@app.post("/api/resale/board/refresh")
+def resale_board_refresh():
+    """One live attempt per board category; honest status kept."""
+    result = resale.board(salepoint_service, refresh=True)
+    audit_ledger.record("user", "resale_board_searched", "resale", "board",
+                        detail={"opportunities": len(result["opportunities"]),
+                                "categories": len(result["categories"])})
+    return {**result, "ranked_pastes": resale.list_pastes()}
+
+
+class PasteListingIn(BaseModel):
+    source: str = "craigslist"
+    title: str
+    price: float = 0
+    url: str = ""
+
+
+@app.post("/api/resale/paste", status_code=201)
+def resale_paste(body: PasteListingIn):
+    title = body.title.strip()
+    if not title:
+        raise HTTPException(400, "paste the listing title first")
+    if body.price < 0:
+        raise HTTPException(400, "price cannot be below free")
+    result = resale.score_paste(salepoint_service, body.source, title,
+                                body.price, body.url)
+    audit_ledger.record("user", "resale_listing_pasted", "resale",
+                        result["paste"]["id"],
+                        detail={"source": body.source, "title": title,
+                                "price": body.price,
+                                "keep_estimate": result["paste"]["keep_estimate"]})
+    return result
+
+
+@app.delete("/api/resale/paste/{paste_id}")
+def resale_paste_delete(paste_id: str):
+    if not resale.delete_paste(paste_id):
+        raise HTTPException(404, "pasted listing not found")
+    return {"deleted": paste_id, "ranked_pastes": resale.list_pastes()}

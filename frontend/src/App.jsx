@@ -629,6 +629,154 @@ const WORKFLOW_STEPS = [
   "Rank by what you keep",
 ];
 
+
+/* --- Highest resale value start (Deo 2026-12-18) ---
+   DeoShop starts with the hunt: search Craigslist + Facebook
+   Marketplace first (they block automated reads / need a login, so
+   they open by hand — honest badges), paste a find to score it, and
+   the live board ranks resale opportunities highest keep first. */
+function ResaleStart() {
+  const [board, setBoard] = useState(null);
+  const [pastes, setPastes] = useState([]);
+  const [hunt, setHunt] = useState("");
+  const [paste, setPaste] = useState({ source: "craigslist", title: "", price: "", url: "" });
+  const [verdict, setVerdict] = useState("");
+  const [msg, setMsg] = useState("");
+  const load = async () => {
+    try {
+      const res = await api("/api/resale/board");
+      setBoard(res); setPastes(res.ranked_pastes || []);
+    } catch (e) { setMsg("Board could not load: " + e.message); }
+  };
+  useEffect(() => { load(); }, []);
+  const refresh = async () => {
+    setMsg("Searching live resale categories…");
+    try {
+      const res = await api("/api/resale/board/refresh", { method: "POST" });
+      setBoard(res); setPastes(res.ranked_pastes || []); setMsg("");
+    } catch (e) { setMsg("Live search could not finish: " + e.message); }
+  };
+  const scorePaste = async () => {
+    if (!paste.title.trim()) { setMsg("Paste the listing title first."); return; }
+    setMsg("Scoring that listing against live resale prices…");
+    try {
+      const res = await api("/api/resale/paste", {
+        method: "POST",
+        body: JSON.stringify({ source: paste.source, title: paste.title.trim(),
+          price: paste.price === "" ? 0 : Number(paste.price), url: paste.url.trim() }),
+      });
+      setVerdict(res.paste.verdict); setPastes(res.ranked_pastes || []); setMsg("");
+    } catch (e) { setMsg("Could not score it: " + e.message); }
+  };
+  const removePaste = async (id) => {
+    try {
+      const res = await api(`/api/resale/paste/${id}`, { method: "DELETE" });
+      setPastes(res.ranked_pastes || []);
+    } catch (e) { setMsg("Could not remove it: " + e.message); }
+  };
+  const huntLinks = (board?.start_sources || []).map((s) => ({
+    ...s,
+    search_url: hunt.trim()
+      ? (s.key === "craigslist"
+          ? "https://newyork.craigslist.org/search/sss?query=" + encodeURIComponent(hunt.trim())
+          : "https://www.facebook.com/marketplace/search/?query=" + encodeURIComponent(hunt.trim()))
+      : s.free_url,
+  }));
+  return (
+    <section className="workflow-search resale-start" aria-label="Highest resale value">
+      <h2>🏆 Highest resale value — start here</h2>
+      <p className="muted">
+        1. Hunt Craigslist and Facebook Marketplace, free first. 2. Paste what you
+        find — DeoShop scores what you would keep reselling it. 3. The live board
+        below ranks resale chances highest keep first.
+      </p>
+      <label>What are you hunting?
+        <input value={hunt} onChange={(e) => setHunt(e.target.value)}
+          placeholder="Leave blank for the free sections" aria-label="What to hunt on Craigslist and Facebook Marketplace" />
+      </label>
+      <div className="cards">
+        {huntLinks.map((s) => (
+          <div className="buyer-card salepoint-card" key={s.key}>
+            <div className="card-top"><b>🕵️ {s.label}</b>
+              <span className="gate gate-review">{s.badge}</span></div>
+            <p className="card-sub">{s.note}</p>
+            <p>
+              <a href={s.search_url} target="_blank" rel="noreferrer">
+                {hunt.trim() ? `Search ${s.label} for “${hunt.trim()}” ↗` : `Open ${s.label} free section ↗`}
+              </a>{" · "}
+              <a href={s.free_url} target="_blank" rel="noreferrer">Free section ↗</a>
+            </p>
+          </div>
+        ))}
+      </div>
+      <h3>Paste a find — score its resale value</h3>
+      <div className="workflow-row">
+        <label>Found on
+          <select value={paste.source} aria-label="Where you found it"
+            onChange={(e) => setPaste({ ...paste, source: e.target.value })}>
+            <option value="craigslist">Craigslist</option>
+            <option value="facebook_marketplace">Facebook Marketplace</option>
+            <option value="other">Somewhere else</option>
+          </select>
+        </label>
+        <label className="workflow-query">Listing title
+          <input value={paste.title} placeholder="Wooden bookshelf"
+            onChange={(e) => setPaste({ ...paste, title: e.target.value })} />
+        </label>
+        <label className="workflow-buyin">They ask ($)
+          <input type="number" inputMode="decimal" value={paste.price} placeholder="0 if free"
+            onChange={(e) => setPaste({ ...paste, price: e.target.value })} />
+        </label>
+      </div>
+      <label>Listing link (optional)
+        <input value={paste.url} placeholder="https://…"
+          onChange={(e) => setPaste({ ...paste, url: e.target.value })} />
+      </label>
+      <button className="btn primary" onClick={scorePaste}>Score this listing</button>
+      {verdict && <p className="concierge">🎯 {verdict}</p>}
+      {pastes.length > 0 && (
+        <>
+          <h3>Your pasted finds — ranked by what you keep</h3>
+          <ol className="keep-rank">
+            {pastes.map((r) => (
+              <li key={r.id} className={r.keep_estimate === null ? "unpriced" : ""}>
+                <span>{r.plain}</span>
+                {r.keep_estimate !== null
+                  ? <b className={r.keep_estimate > 0 ? "good" : "error"}>{money(r.keep_estimate)} keep</b>
+                  : <span className="gate gate-review">NOT PROVEN</span>}
+                {r.url && <> <a href={r.url} target="_blank" rel="noreferrer">Open ↗</a></>}
+                {" "}<button className="btn" onClick={() => removePaste(r.id)}>Remove</button>
+              </li>
+            ))}
+          </ol>
+        </>
+      )}
+      <h3>Live resale board — highest keep first</h3>
+      <button className="btn primary" onClick={refresh}>Search live board</button>
+      {msg && <p className="muted">{msg}</p>}
+      {board && board.opportunities.length === 0 && (
+        <p className="muted">No live board yet — tap Search live board and DeoShop checks
+          dressers, sofas, tables, bookshelves, bikes, TVs, consoles and cameras on
+          OfferUp + Poshmark, ranked by what you keep.</p>
+      )}
+      {board && board.opportunities.length > 0 && (
+        <ol className="keep-rank">
+          {board.opportunities.map((r, i) => (
+            <li key={i} className={r.keep_estimate === null ? "unpriced" : ""}>
+              <span>{r.plain}</span>
+              {r.keep_estimate !== null
+                ? <b className={r.keep_estimate > 0 ? "good" : "error"}>{money(r.keep_estimate)} keep</b>
+                : <span className="gate gate-review">NOT PROVEN</span>}
+              {r.url && <> <a href={r.url} target="_blank" rel="noreferrer">Open ↗</a></>}
+            </li>
+          ))}
+        </ol>
+      )}
+      {board && <p className="muted">{board.note}</p>}
+    </section>
+  );
+}
+
 function WorkflowSearch({ onOpen, onAdd }) {
   const [query, setQuery] = useState("");
   const [buyIn, setBuyIn] = useState("");
@@ -741,6 +889,7 @@ function RetailDashboard({ dash, onOpen, onAdd }) {
   const t = dash.totals;
   return (
     <div>
+      <ResaleStart />
       <WorkflowSearch onOpen={onOpen} onAdd={onAdd} />
       <h2>Your shop</h2>
       <p className="concierge">🤝 {dash.rule}</p>
