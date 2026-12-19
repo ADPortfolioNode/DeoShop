@@ -1199,6 +1199,105 @@ function StainlessAutoload({ onLoaded }) {
   );
 }
 
+
+/* --- Deo's workflow, plainly (2026-12-19) ---
+   1. Find items (autoload menu): Google, stainlessdeoism.biz
+      (Deo owns it), other free sources.
+   2. Then find buyers for products, including wholesale. */
+function SourceMenu({ onLoaded }) {
+  const [on, setOn] = useState({ google: true, stainless: true, free: true });
+  const [q, setQ] = useState("");
+  const toggle = (k) => setOn({ ...on, [k]: !on[k] });
+  const googleUrl = "https://www.google.com/search?tbm=shop&q=" +
+    encodeURIComponent(q.trim() || "wholesale resale products");
+  const card = (k, title, badge, note) => (
+    <div className="buyer-card salepoint-card">
+      <label className="flip-toggle">
+        <input type="checkbox" checked={on[k]} aria-label={"Use " + title}
+          onChange={() => toggle(k)} />
+        <span><b>{title}</b> <span className="gate gate-review">{badge}</span></span>
+      </label>
+      <p className="card-sub">{note}</p>
+    </div>
+  );
+  return (
+    <section aria-label="Find items autoload menu">
+      <h3>Autoload menu — pick your sources</h3>
+      <div className="cards">
+        {card("google", "🔎 Google", "OPEN BY HAND",
+          "Google Shopping has no free keyless API, so DeoShop never fakes its prices. Type a product, open Google Shopping, paste a find below to score it.")}
+        {card("stainless", "🛍️ StainlessDeoism.biz — your store", "AUTOLOADS",
+          "Your own store. Its products load into the menu below by themselves, with photos and prices.")}
+        {card("free", "🆓 Other free sources", "LIVE + OPEN BY HAND",
+          "OfferUp and Poshmark prices are live. Craigslist and Facebook Marketplace open by hand — never scraped, never guessed.")}
+      </div>
+      {on.google && (
+        <div className="workflow-row">
+          <label className="workflow-query">Search Google Shopping
+            <input value={q} onChange={(e) => setQ(e.target.value)}
+              placeholder="Wooden bookshelf" aria-label="Google Shopping search" />
+          </label>
+          <a className="btn primary workflow-go" href={googleUrl}
+            target="_blank" rel="noreferrer">Open Google Shopping ↗</a>
+        </div>
+      )}
+      {on.stainless && <StainlessAutoload onLoaded={onLoaded} />}
+      {on.free && <ResaleStart />}
+    </section>
+  );
+}
+
+function WorkflowHome({ dash, onOpen, onAdd, onLoaded }) {
+  const [step, setStep] = useState(1);
+  const cat = useCatalog(dash ? dash.items : []);
+  if (!dash) return <p className="muted">Loading your shop…</p>;
+  const c = dash.counts; const t = dash.totals;
+  const head = (n, title, sub) => (
+    <button className="btn step-head" aria-expanded={step === n}
+      onClick={() => setStep(n)}>
+      <b>Step {n}: {title}</b><span className="card-sub"> — {sub}</span>
+      <span>{step === n ? " ▾" : " ▸ tap to open"}</span>
+    </button>
+  );
+  return (
+    <div>
+      <h2>Flip workflow</h2>
+      <p className="concierge">Step 1: Find items. Step 2: Find buyers for them, including wholesale. That is the whole flip workflow.</p>
+      <div className="stat-grid">
+        <div className="stat"><b>{c.items}</b><span>Products</span></div>
+        <div className="stat"><b>{c.free_items}</b><span>Free to get</span></div>
+        <div className="stat"><b>{money(t.likely_profit)}</b><span>Likely profit</span></div>
+        <div className="stat"><b>{money(t.buy_in_total)}</b><span>Money in</span></div>
+      </div>
+      <section className="workflow-search" aria-label="Step 1 find items">
+        {head(1, "Find items", "autoload menu: Google, your store, free sources")}
+        {step === 1 && (<div>
+          <SourceMenu onLoaded={onLoaded} />
+          <DeliverableFind onOpen={onOpen} onChanged={onLoaded} />
+          <WorkflowSearch onOpen={onOpen} onAdd={onAdd} />
+          <h3>Items menu — tap a product, then Step 2 finds its buyers</h3>
+          <CatalogBar cat={cat} total={dash.items.length} />
+          <ProductGrid cat={cat} onOpen={onOpen} />
+          <button className="btn primary" onClick={() => setStep(2)}>
+            Done finding — go to Step 2: Find buyers →</button>
+        </div>)}
+      </section>
+      <section className="workflow-search" aria-label="Step 2 find buyers">
+        {head(2, "Find buyers", "retail, wholesale, bulk purchasers, merchants")}
+        {step === 2 && (<div>
+          <p className="muted">Pick a product in Step 1, add it to the flip cart,
+            and DeoShop finds people looking to purchase it — retail buyers,
+            wholesale and bulk purchasers, and merchants looking for products.
+            Outreach is drafted for you and never sent without your approval.</p>
+          <FlipCart onOpen={onOpen} refreshKey={0} />
+          <SalepointsTab />
+          <button className="btn" onClick={() => setStep(1)}>← Back to Step 1: Find items</button>
+        </div>)}
+      </section>
+    </div>
+  );
+}
+
 function RetailDashboard({ dash, onOpen, onAdd, onLoaded }) {
   const cat = useCatalog(dash ? dash.items : []);
   if (!dash) return <p className="muted">Loading your shop…</p>;
@@ -1330,7 +1429,7 @@ export default function App() {
   // Deep links: ?tab=find, ?item=<id> opens that product.
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
-    if (q.get("tab")) setTab(q.get("tab"));
+    const qt=q.get("tab"); if (qt) setTab(["find","salepoints"].includes(qt)?"home":qt);
     const iid = q.get("item");
     if (iid && dash) {
       const found = dash.items.find((x) => x.id === iid);
@@ -1353,20 +1452,19 @@ export default function App() {
         {error && <p className="error">{error}</p>}
       </header>
       <nav className="tabs">
-        <button className={tab === "home" ? "active" : ""} onClick={() => go("home")}>🛍️ Your shop</button>
-        <button className={tab === "find" ? "active" : ""} onClick={() => go("find")}>Find</button>
-        <button className={tab === "salepoints" ? "active" : ""} onClick={() => go("salepoints")}>🏪 Where it sells</button>
+        <button className={tab === "home" ? "active" : ""} onClick={() => go("home")}>1 Find items → 2 Find buyers</button>
+        <button className={tab === "products" ? "active" : ""} onClick={() => go("products")}>🛍️ Your products</button>
         <button className={tab === "add" ? "active" : ""} onClick={() => go("add")}>➕ Add</button>
-        <button className={tab === "hustle" ? "active" : ""} onClick={() => go("hustle")}>Hustle</button>
+        <button className={tab === "hustle" ? "active" : ""} onClick={() => go("hustle")}>Hustle ranking</button>
         <button className={tab === "config" ? "active" : ""} onClick={() => go("config")}>Config</button>
       </nav>
       <main>
         {open ? (
           <ItemDetail item={open} config={config} onBack={() => setOpen(null)} onChanged={closeAndRefresh} />
         ) : tab === "home" ? (
+          <WorkflowHome dash={dash} onOpen={openItem} onAdd={() => go("add")} onLoaded={refresh} />
+        ) : tab === "products" ? (
           <RetailDashboard dash={dash} onOpen={openItem} onAdd={() => go("add")} onLoaded={refresh} />
-        ) : tab === "salepoints" ? (
-          <SalepointsTab />
         ) : tab === "add" ? (
           <AddProduct onSaved={refresh} />
         ) : tab === "config" ? (
