@@ -45,6 +45,16 @@ median/band, typical-fee estimate, and net keep after fees + buy-in
 (before shipping). Cached evidence (6 hours) feeds the chance-it-sells
 score; no search means no change to the score.
 
+**Free retail APIs + StainlessDeoism.biz autoload** (Deo, 2026-12-18):
+the WooCommerce Store API is free, keyless and public, so DeoShop
+loads StainlessDeoism.biz products automatically on home — photos,
+prices, scored in the catalog, upserted on refresh (never
+duplicates, your buy-in/notes kept, no login or password). Other
+free retail APIs are listed with honest badges: DummyJSON and
+FakeStoreAPI are sample data only, Open Food Facts was not answering
+(HTTP 503 at check), UPCitemdb needs a key (trial HTTP 429). Sample
+or blocked sources are never loaded as real stock.
+
 ## Patterns and pillars
 
 - Strategy: scoring weights (`ProbabilityStrategy`) and source
