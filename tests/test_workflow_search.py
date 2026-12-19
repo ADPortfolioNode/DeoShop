@@ -97,3 +97,30 @@ def test_workflow_ui_prominent_plain_steps():
         assert label in app
     assert "ranked by what you keep" in app
     assert ".workflow-search" in css and ".workflow-step.done" in css
+
+
+def test_every_checkbox_and_toggle_wired():
+    """Denise checkbox audit (Deo 2026-12-18): every checkbox/toggle
+    in the UI must change state and take effect. Rendered walk clicked
+    all 4 Config source checkboxes (state flipped, Save persisted via
+    /api/config, restored) and category/tag/Free-only chips (count
+    3->1->3). This test pins the wiring so it cannot silently break."""
+    from pathlib import Path
+
+    app = Path("frontend/src/App.jsx").read_text()
+    # Config source checkboxes: controlled + onChange writes draft.
+    assert 'type="checkbox" checked={v}' in app
+    assert "onChange={(e) => setSource(k, e.target.checked)}" in app
+    # Toggle chips: category/tag toggle off on second tap, Free only flips.
+    assert 'cat.setCategory(cat.category === c.name ? "" : c.name)' in app
+    assert 'cat.setTag(cat.tag === t.name ? "" : t.name)' in app
+    assert "cat.setFreeOnly(!cat.freeOnly)" in app
+
+
+def test_config_checkbox_save_roundtrip(client):
+    cfg = client.get("/api/config").json()
+    first = next(iter(cfg["sources"]))
+    cfg["sources"][first] = not cfg["sources"][first]
+    saved = client.post("/api/config", json=cfg).json()
+    assert saved["sources"][first] == cfg["sources"][first]
+    assert client.get("/api/config").json()["sources"][first] == cfg["sources"][first]
