@@ -324,3 +324,46 @@ input:focus, select:focus, textarea:focus {
 .keep-rank li { display: flex; gap: 12px; justify-content: space-between; align-items: center; flex-wrap: wrap; }
 .keep-rank li.unpriced { opacity: .65; }
 .keep-rank a { color: var(--paper); text-decoration-color: var(--blood); text-underline-offset: 3px; }
+
+/* --- Deliverable flip Find radar (Deo 2026-12-19): noir radar sweep,
+   places + product items pop in realtime as results arrive. --- */
+.radar-wrap { display: grid; grid-template-columns: minmax(240px, 340px) 1fr; gap: 18px; align-items: start; margin: 16px 0; }
+@media (max-width: 720px) { .radar-wrap { grid-template-columns: 1fr; } }
+.radar {
+  position: relative; aspect-ratio: 1; border-radius: 50%; overflow: hidden;
+  border: 2px solid var(--paper); background: radial-gradient(circle, #14251a 0%, #050505 72%);
+  box-shadow: 0 0 24px rgba(74,222,128,.25);
+}
+.radar-ring { position: absolute; inset: 0; border-radius: 50%;
+  background: repeating-radial-gradient(circle, transparent 0 46px, rgba(74,222,128,.35) 46px 48px); }
+.radar-cross { position: absolute; inset: 0;
+  background: linear-gradient(rgba(74,222,128,.3), rgba(74,222,128,.3)) center/100% 1px no-repeat,
+              linear-gradient(rgba(74,222,128,.3), rgba(74,222,128,.3)) center/1px 100% no-repeat; }
+.radar-sweep { position: absolute; inset: 0; border-radius: 50%;
+  background: conic-gradient(from 0deg, rgba(74,222,128,.55), rgba(74,222,128,.08) 70deg, transparent 90deg);
+  animation: radar-spin 2.6s linear infinite; }
+.radar.done .radar-sweep { animation-duration: 7s; opacity: .5; }
+@keyframes radar-spin { to { transform: rotate(360deg); } }
+.radar-center { position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%);
+  font-size: 26px; filter: drop-shadow(0 0 8px rgba(74,222,128,.8)); }
+.radar-blip { position: absolute; transform: translate(-50%,-50%); text-align: center;
+  animation: blip-pop .45s var(--ease-out) both; max-width: 38%; }
+.radar-blip .dot { display: block; width: 12px; height: 12px; margin: 0 auto; border-radius: 50%;
+  background: #facc15; box-shadow: 0 0 0 0 rgba(250,204,21,.7); animation: blip-ping 1.6s ease-out infinite; }
+.radar-blip.place .dot { background: #4ade80; box-shadow: 0 0 0 0 rgba(74,222,128,.7); }
+.radar-blip .blip-label { display: block; font-size: 11px; font-weight: 700; color: #fff;
+  text-shadow: 0 1px 4px #000, 0 0 8px #000; margin-top: 2px; }
+@keyframes blip-pop { from { opacity: 0; scale: .3; } to { opacity: 1; scale: 1; } }
+@keyframes blip-ping { 70% { box-shadow: 0 0 0 12px rgba(250,204,21,0); } 100% { box-shadow: 0 0 0 0 rgba(250,204,21,0); } }
+.radar-feed { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.radar-feed li { border: 1px solid #333; border-radius: 10px; padding: 10px 12px; background: #101010;
+  animation: deal-in .4s var(--ease-out) both; }
+.radar-feed li.item { border-color: #facc15; }
+.radar-feed li.place { border-color: #4ade80; }
+@media (prefers-reduced-motion: reduce) {
+  .radar-sweep, .radar-blip .dot { animation: none; }
+}
+.draft { white-space: pre-wrap; background: #000; border: 1px solid #333;
+  border-radius: 10px; padding: 12px; color: var(--paper); font: inherit; }
+.flip-toggle { display: flex; gap: 10px; align-items: flex-start; margin: 12px 0; cursor: pointer; }
+.flip-toggle input[type="checkbox"] { width: 22px; height: 22px; flex: 0 0 22px; margin-top: 2px; }
