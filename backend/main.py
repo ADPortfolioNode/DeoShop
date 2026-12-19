@@ -13,7 +13,7 @@ from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from . import audit_ledger, hustle, resale, retail_apis, salepoints, scoring, sources as source_adapters, store, trends, workflow
+from . import audit_ledger, deliverable, hustle, resale, retail_apis, salepoints, scoring, sources as source_adapters, store, trends, workflow
 from .repository import BuyerRepository, ConfigRepository, ItemRepository, SearchRepository
 
 items_repo = ItemRepository()
@@ -623,4 +623,34 @@ def stainless_autoload(body: StainlessAutoloadIn):
             "user", "stainless_autoloaded", "stainless", "stainlessdeoism.biz",
             detail={"status": result.get("last_status"),
                     "counts": result.get("counts")})
+    return result
+
+
+# --- Online deliverable flip goods (Deo 2026-12-19) ---
+# Hit Find: live online listings searched, flippable ones auto-add
+# to the catalog (upsert, never duplicates), realtime event stream
+# drives the animated radar of places + items. Click item = detail.
+
+
+class DeliverableFindIn(BaseModel):
+    query: str
+    max_price: float | None = None
+
+
+@app.post("/api/deliverable/find")
+def deliverable_find(body: DeliverableFindIn):
+    query = body.query.strip()
+    if not query:
+        raise HTTPException(400, "type what to find first")
+    if body.max_price is not None and body.max_price < 0:
+        raise HTTPException(400, "max price cannot be below free")
+    result = deliverable.find(salepoint_service, query, body.max_price)
+    # Score the auto-added items so click-through detail shows
+    # keep/chance like every other product.
+    scored = {i["id"]: i for i in _scored(items_repo.list_enriched())}
+    result["items"] = [scored.get(i["id"], i) for i in result["items"]]
+    audit_ledger.record("user", "deliverable_found", "deliverable", query,
+                        detail={"listings_found": result["listings_found"],
+                                "flippable": len(result["flippable"]),
+                                "counts": result["counts"]})
     return result

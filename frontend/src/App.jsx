@@ -73,6 +73,7 @@ function ItemCard({ item, onOpen, index = 0 }) {
           <span className="card-title">{item.title}</span>
           {item.seed && <span className="demo-tag">DEMO DATA</span>}
           {item.meta?.source_system === "stainlessdeoism" && <span className="demo-tag">YOUR STORE</span>}
+          {item.meta?.source_system === "deliverable_find" && <span className="demo-tag">DELIVERABLE FIND</span>}
         </span>
         <span className="card-sub">
           {item.source || "—"} · {item.location || "—"} · {item.condition || "—"}
@@ -322,6 +323,10 @@ function ItemDetail({ item, config, onBack, onChanged }) {
         <p className="muted">No photos yet — the color stage above stands in. Add photo URLs when you list the product and they show here in full color.</p>
       )}
       {item.description && <p>{item.description}</p>}
+      {item.meta?.listing_url && (
+        <p><a className="btn primary" href={item.meta.listing_url} target="_blank" rel="noreferrer">Open the listing ↗</a>{" "}
+        <span className="muted">Check delivery/shipping there before you buy.</span></p>
+      )}
       {item.tags && item.tags.length > 0 && (
         <p className="tag-row">{item.tags.map((t) => <span className="mini-tag" key={t}>#{t}</span>)}</p>
       )}
@@ -787,6 +792,123 @@ function ResaleStart() {
   );
 }
 
+
+/* --- Online deliverable flip goods (Deo 2026-12-19) ---
+   Hit Find: live online listings searched, flippable ones added to
+   your shop automatically. Animated radar shows places + product
+   items popping in realtime as results arrive. Tap item = details. */
+function blipPos(label, i) {
+  let h = 0;
+  for (const ch of String(label)) h = (h * 31 + ch.charCodeAt(0)) % 997;
+  const angle = ((h + i * 67) % 360) * Math.PI / 180;
+  const radius = 22 + (h % 24); // % from center, inside the rings
+  return { left: (50 + radius * Math.cos(angle)) + "%",
+           top: (50 + radius * Math.sin(angle)) + "%" };
+}
+
+function DeliverableFind({ onOpen, onChanged }) {
+  const [query, setQuery] = useState("");
+  const [maxPrice, setMaxPrice] = useState("");
+  const [result, setResult] = useState(null);
+  const [shown, setShown] = useState(0); // events arrived so far
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const find = async () => {
+    if (!query.trim()) { setMsg("Type what to find first — Find does the rest."); return; }
+    setMsg(""); setResult(null); setShown(0); setBusy(true);
+    try {
+      const res = await api("/api/deliverable/find", {
+        method: "POST",
+        body: JSON.stringify({ query: query.trim(),
+          max_price: maxPrice === "" ? null : Number(maxPrice) }),
+      });
+      setResult(res);
+      // Realtime replay: places + items arrive on their own delays.
+      res.events.forEach((ev, i) => {
+        setTimeout(() => setShown((n) => Math.max(n, i + 1)), ev.delay_ms);
+      });
+      const last = res.events.length ? res.events[res.events.length - 1].delay_ms : 0;
+      setTimeout(() => { setBusy(false); if (onChanged) onChanged(); }, last + 300);
+    } catch (e) {
+      setMsg("Find could not finish: " + e.message + " — try again, or open Where it sells.");
+      setBusy(false);
+    }
+  };
+
+  const arrived = result ? result.events.slice(0, shown) : [];
+  const blips = arrived.filter((e) => e.kind === "place" || e.kind === "item");
+  const done = result && shown >= result.events.length;
+
+  return (
+    <section className="workflow-search" aria-label="Find online deliverable goods to flip">
+      <h2>📦 Find online goods to flip — added automatically</h2>
+      <p className="muted">
+        Type a product and hit Find. DeoShop searches live online listings,
+        adds every flippable one to your shop by itself, and shows places and
+        items on the radar as they arrive. Tap any item for details.
+      </p>
+      <div className="workflow-row">
+        <label className="workflow-query">Product to find online
+          <input value={query} onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") find(); }}
+            placeholder="Wooden bookshelf" aria-label="Online deliverable product to find" />
+        </label>
+        <label className="workflow-buyin">Pay at most ($)
+          <input type="number" inputMode="decimal" value={maxPrice}
+            onChange={(e) => setMaxPrice(e.target.value)} placeholder="Any" />
+        </label>
+        <button className="btn primary workflow-go" onClick={find} disabled={busy}>
+          {busy ? "Finding…" : "Find & add"}
+        </button>
+      </div>
+      {msg && <p className="muted">{msg}</p>}
+      {(busy || result) && (
+        <div className="radar-wrap">
+          <div className={"radar" + (done ? " done" : "")} role="img"
+            aria-label={`Search radar: ${blips.length} places and items found so far`}>
+            <span className="radar-ring" /><span className="radar-cross" />
+            <span className="radar-sweep" />
+            <span className="radar-center" aria-hidden="true">🛍️</span>
+            {blips.map((e, i) => (
+              <span key={i} className={"radar-blip " + e.kind} style={blipPos(e.label, i)}>
+                <span className="dot" />
+                <span className="blip-label">{e.kind === "place" ? "📍 " + e.label : e.label.split(" ").slice(0, 3).join(" ") + " · keep " + money(e.keep_estimate)}</span>
+              </span>
+            ))}
+          </div>
+          <ol className="radar-feed" aria-live="polite">
+            {arrived.map((e, i) => (
+              <li key={i} className={e.kind}>
+                <b>{e.kind === "place" ? "📍 " : e.kind === "item" ? "📦 " : ""}{e.label}</b>
+                {e.detail && <span className="card-sub"> — {e.detail}</span>}
+              </li>
+            ))}
+            {busy && !done && <li className="step"><b>Searching…</b>
+              <span className="card-sub"> — sweeping live listings</span></li>}
+          </ol>
+        </div>
+      )}
+      {result && done && (
+        <div>
+          <p className="concierge">🎯 {result.verdict}</p>
+          {result.items.length > 0 && (
+            <>
+              <h3>Added to your shop — tap for details</h3>
+              <div className="cards">
+                {result.items.map((it, i) => <ItemCard key={it.id} item={it} index={i} onOpen={onOpen} />)}
+              </div>
+            </>
+          )}
+          <h3>Every place searched</h3>
+          <SalepointResults result={result.salepoints} />
+          <p className="muted">{result.note}</p>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function WorkflowSearch({ onOpen, onAdd }) {
   const [query, setQuery] = useState("");
   const [buyIn, setBuyIn] = useState("");
@@ -1131,6 +1253,7 @@ export default function App() {
           </div>
         ) : (
           <div>
+            <DeliverableFind onOpen={openItem} onChanged={refresh} />
             <h2>Find — products</h2>
             <p className="muted">Search, sort and filter by category, title, description, meta and tags. Demo products are labelled — replace them with your own finds.</p>
             <CatalogBar cat={findCat} total={items.length} />
