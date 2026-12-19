@@ -1249,6 +1249,10 @@ function SourceMenu({ onLoaded }) {
 
 function WorkflowHome({ dash, onOpen, onAdd, onLoaded }) {
   const [step, setStep] = useState(1);
+  const [selected, setSelected] = useState([]);
+  const [selMsg, setSelMsg] = useState("");
+  const toggleSel = (id) => setSelected((cur) =>
+    cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]);
   const cat = useCatalog(dash ? dash.items : []);
   if (!dash) return <p className="muted">Loading your shop…</p>;
   const c = dash.counts; const t = dash.totals;
@@ -1262,7 +1266,7 @@ function WorkflowHome({ dash, onOpen, onAdd, onLoaded }) {
   return (
     <div>
       <h2>Flip workflow</h2>
-      <p className="concierge">Step 1: Find items. Step 2: Find buyers for them, including wholesale. That is the whole flip workflow.</p>
+      <p className="concierge">Step 1: Find items. Step 2: You select items. Step 3: Find buyers for the selected, including wholesale. That is the whole flip workflow.</p>
       <div className="stat-grid">
         <div className="stat"><b>{c.items}</b><span>Products</span></div>
         <div className="stat"><b>{c.free_items}</b><span>Free to get</span></div>
@@ -1279,19 +1283,58 @@ function WorkflowHome({ dash, onOpen, onAdd, onLoaded }) {
           <CatalogBar cat={cat} total={dash.items.length} />
           <ProductGrid cat={cat} onOpen={onOpen} />
           <button className="btn primary" onClick={() => setStep(2)}>
-            Done finding — go to Step 2: Find buyers →</button>
+            Done finding — go to Step 2: Select items →</button>
         </div>)}
       </section>
-      <section className="workflow-search" aria-label="Step 2 find buyers">
-        {head(2, "Find buyers", "retail, wholesale, bulk purchasers, merchants")}
+      <section className="workflow-search" aria-label="Step 2 select items">
+        {head(2, "Select items", selected.length + " selected — tick what you want to flip")}
         {step === 2 && (<div>
+          <div className="row">
+            <button className="btn" onClick={() => setSelected(dash.items.map((i) => i.id))}>Select all</button>
+            <button className="btn" onClick={() => setSelected([])}>Select none</button>
+            <b>{selected.length} selected</b>
+          </div>
+          <ul className="sales">
+            {dash.items.map((it) => (
+              <li key={it.id}>
+                <label className="flip-toggle">
+                  <input type="checkbox" checked={selected.includes(it.id)}
+                    aria-label={"Select " + it.title}
+                    onChange={() => toggleSel(it.id)} />
+                  <span><b>{it.title}</b> — likely keep {money(it.likely_profit)}
+                    {it.meta?.source_system === "stainlessdeoism" ? " · YOUR STORE" : ""}</span>
+                </label>
+              </li>
+            ))}
+          </ul>
+          <button className="btn primary" disabled={selected.length === 0}
+            onClick={() => setStep(3)}>
+            {selected.length === 0 ? "Tick at least one item first"
+              : "Find buyers for " + selected.length + " selected →"}</button>
+          <button className="btn" onClick={() => setStep(1)}>← Back to Step 1: Find items</button>
+        </div>)}
+      </section>
+      <section className="workflow-search" aria-label="Step 3 find buyers">
+        {head(3, "Find buyers", "for your selected items — retail, wholesale, bulk, merchants")}
+        {step === 3 && (<div>
+          <p className="concierge">{selected.length} selected item{selected.length === 1 ? "" : "s"} carried through: {dash.items.filter((i) => selected.includes(i.id)).map((i) => i.title).join(", ") || "none yet — go back to Step 2 and tick items"}</p>
+          {selected.length > 0 && (
+            <button className="btn primary" onClick={async () => {
+              for (const id of selected) {
+                await api("/api/flip-cart/add", { method: "POST",
+                  body: JSON.stringify({ item_id: id }) });
+              }
+              setSelMsg(selected.length + " selected items added to the flip cart below — buyers, wholesale included, are matched there.");
+            }}>Add selected to flip cart</button>
+          )}
+          {selMsg && <p className="muted">{selMsg}</p>}
           <p className="muted">Pick a product in Step 1, add it to the flip cart,
             and DeoShop finds people looking to purchase it — retail buyers,
             wholesale and bulk purchasers, and merchants looking for products.
             Outreach is drafted for you and never sent without your approval.</p>
           <FlipCart onOpen={onOpen} refreshKey={0} />
           <SalepointsTab />
-          <button className="btn" onClick={() => setStep(1)}>← Back to Step 1: Find items</button>
+          <button className="btn" onClick={() => setStep(2)}>← Back to Step 2: Select items</button>
         </div>)}
       </section>
     </div>
