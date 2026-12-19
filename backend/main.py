@@ -13,7 +13,7 @@ from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from . import audit_ledger, deliverable, hustle, resale, retail_apis, salepoints, scoring, sources as source_adapters, store, trends, workflow
+from . import audit_ledger, deliverable, flipcart, hustle, resale, retail_apis, salepoints, scoring, sources as source_adapters, store, trends, workflow
 from .repository import BuyerRepository, ConfigRepository, ItemRepository, SearchRepository
 
 items_repo = ItemRepository()
@@ -654,3 +654,82 @@ def deliverable_find(body: DeliverableFindIn):
                                 "flippable": len(result["flippable"]),
                                 "counts": result["counts"]})
     return result
+
+
+# --- Flip cart + full flip workflow (Deo 2026-12-19) ---
+# Rate displayed per item + cart total; find buyers (bulk purchasers,
+# merchants, marketplace/wanted channels, buyers on file); automated
+# or confirm mode; drafts prepared, nothing sent without approval.
+
+
+def _cart_view():
+    scored = _scored(items_repo.list_enriched())
+    demand = None
+    if scored:
+        cached = salepoint_service.cached(
+            salepoints.clean_query(scored[0].get("title", "")))
+        demand = salepoints.evidence_signal(cached) if cached else None
+    return flipcart.cart_view(scored, buyers_repo.list_all(), demand)
+
+
+@app.get("/api/flip-cart")
+def flip_cart_get():
+    return _cart_view()
+
+
+class FlipCartIn(BaseModel):
+    item_id: str
+
+
+@app.post("/api/flip-cart/add")
+def flip_cart_add(body: FlipCartIn):
+    if items_repo.get(body.item_id) is None:
+        raise HTTPException(404, "item not found")
+    flipcart.add_to_cart(body.item_id)
+    audit_ledger.record("user", "flip_cart_added", "item", body.item_id,
+                        detail={})
+    return _cart_view()
+
+
+@app.delete("/api/flip-cart/{item_id}")
+def flip_cart_remove(item_id: str):
+    flipcart.remove_from_cart(item_id)
+    return _cart_view()
+
+
+class FlipModeIn(BaseModel):
+    mode: str
+
+
+@app.post("/api/flip-cart/mode")
+def flip_cart_mode(body: FlipModeIn):
+    try:
+        flipcart.set_mode(body.mode)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    audit_ledger.record("user", "flip_mode_set", "flip_cart", body.mode,
+                        detail={})
+    return _cart_view()
+
+
+@app.post("/api/flip-cart/prepare")
+def flip_cart_prepare():
+    scored = _scored(items_repo.list_enriched())
+    seller = config_repo.get().get("seller") or {}
+    state = flipcart.prepare(scored, seller)
+    audit_ledger.record("user", "flip_prepared", "flip_cart", state["mode"],
+                        detail={"items": len(state["prepared"]),
+                                "sent": False})
+    return _cart_view()
+
+
+class FlipConfirmIn(BaseModel):
+    step: str = "confirm"
+
+
+@app.post("/api/flip-cart/confirm")
+def flip_cart_confirm(body: FlipConfirmIn):
+    flipcart.confirm_step(body.step)
+    audit_ledger.record("user", "flip_step_confirmed", "flip_cart",
+                        body.step, detail={})
+    return _cart_view()

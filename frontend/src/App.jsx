@@ -807,6 +807,7 @@ function blipPos(label, i) {
 }
 
 function DeliverableFind({ onOpen, onChanged }) {
+  const [cartKey, setCartKey] = useState(0);
   const [query, setQuery] = useState("");
   const [maxPrice, setMaxPrice] = useState("");
   const [result, setResult] = useState(null);
@@ -898,6 +899,23 @@ function DeliverableFind({ onOpen, onChanged }) {
               <div className="cards">
                 {result.items.map((it, i) => <ItemCard key={it.id} item={it} index={i} onOpen={onOpen} />)}
               </div>
+              <ol className="keep-rank">
+                {result.items.map((it) => (
+                  <li key={"cart-" + it.id}>
+                    <span>{it.title} — flip rate{" "}
+                      <b>{it.buy_in > 0 && it.likely_profit !== null && it.likely_profit !== undefined
+                        ? Math.round(it.likely_profit / it.buy_in * 100) + "% likely return"
+                        : "free in"}</b>
+                      {it.probability_pct !== undefined ? ` · ${it.probability_pct}% chance it sells` : ""}
+                      {" "}· likely keep {money(it.likely_profit)}</span>
+                    <button className="btn primary" onClick={async () => {
+                      await api("/api/flip-cart/add", { method: "POST",
+                        body: JSON.stringify({ item_id: it.id }) });
+                      setCartKey((k) => k + 1);
+                    }}>Add to flip cart</button>
+                  </li>
+                ))}
+              </ol>
             </>
           )}
           <h3>Every place searched</h3>
@@ -905,6 +923,115 @@ function DeliverableFind({ onOpen, onChanged }) {
           <p className="muted">{result.note}</p>
         </div>
       )}
+      <FlipCart onOpen={onOpen} refreshKey={cartKey} />
+    </section>
+  );
+}
+
+
+/* --- Flip cart + full flip workflow (Deo 2026-12-19) ---
+   Rate displayed per item + cart total. Find people looking to
+   purchase: bulk purchasers, merchants, marketplace/wanted channels,
+   buyers on file. Automated or confirm mode; drafts prepared,
+   nothing sent without exact-text approval. */
+function FlipCart({ onOpen, refreshKey }) {
+  const [cart, setCart] = useState(null);
+  const [msg, setMsg] = useState("");
+  const load = async () => {
+    try { setCart(await api("/api/flip-cart")); }
+    catch (e) { setMsg("Flip cart could not load: " + e.message); }
+  };
+  useEffect(() => { load(); }, [refreshKey]);
+  const act = async (path, opts, done) => {
+    try { setCart(await api(path, opts)); setMsg(done || ""); }
+    catch (e) { setMsg("Could not do that: " + e.message); }
+  };
+  if (!cart) return <section className="workflow-search"><h2>🛒 Flip cart</h2>
+    <p className="muted">Loading your flip cart…</p>{msg && <p className="error">{msg}</p>}</section>;
+  const automated = cart.mode === "automated";
+  return (
+    <section className="workflow-search" aria-label="Flip cart and full flip workflow">
+      <h2>🛒 Flip cart — full flip workflow</h2>
+      <p className="concierge">🎯 {cart.totals.plain}</p>
+      <label className="flip-toggle">
+        <input type="checkbox" checked={automated} aria-label="Automated flip mode"
+          onChange={(e) => act("/api/flip-cart/mode", { method: "POST",
+            body: JSON.stringify({ mode: e.target.checked ? "automated" : "confirm" }) },
+            e.target.checked ? "Automated mode: one tap prepares everything. Sends still need your approval."
+                             : "Confirm mode: your tap at each step.")} />
+        <span><b>Automated flip</b> — prepare buyers, listing and outreach in one tap
+          (off = confirm each step). Nothing sends without your exact-text approval either way.</span>
+      </label>
+      <ol className="workflow-steps">
+        {cart.steps.map((st, i) => (
+          <li key={st.key} className={"workflow-step " + (st.status === "done" ? "done" : "working")}>
+            <span className="step-mark">{st.status === "done" ? "✓" : i + 1}</span>
+            <span><b>{st.label}</b><span className="card-sub"> — {st.detail}</span></span>
+          </li>
+        ))}
+      </ol>
+      {msg && <p className="muted">{msg}</p>}
+      {cart.rows.length === 0 ? (
+        <p className="muted">Cart is empty — hit Find &amp; add above, then tap
+          “Add to flip cart” on a find. Its flip rate shows here.</p>
+      ) : (
+        <>
+          <div className="row">
+            <button className="btn primary" onClick={() => act("/api/flip-cart/prepare",
+              { method: "POST" }, "Prepared: buyer channels, listing and outreach drafts below. Nothing sent.")}>
+              {automated ? "Prepare flip automatically" : "Prepare flip"}
+            </button>
+            {!automated && (
+              <button className="btn" onClick={() => act("/api/flip-cart/confirm",
+                { method: "POST", body: JSON.stringify({ step: "confirm" }) },
+                "Confirmed. Drafts still need your exact-text approval before any send.")}>
+                Confirm this flip
+              </button>
+            )}
+          </div>
+          {cart.rows.map((r) => (
+            <div className="buyer-card salepoint-card" key={r.item.id}>
+              <div className="card-top">
+                <button className="btn" onClick={() => onOpen(r.item)}>{r.item.title}</button>
+                <b className="good">{r.rate.rate_label}</b>
+              </div>
+              <p className="card-sub">{r.rate.plain} · sale {money(r.rate.sale_price)}</p>
+              <p>
+                <button className="btn" onClick={() => act(`/api/flip-cart/${r.item.id}`,
+                  { method: "DELETE" }, "Removed from flip cart.")}>Remove from cart</button>
+              </p>
+              <h3>People looking to purchase</h3>
+              {r.matched_buyers.length > 0 ? (
+                <ul className="sales">
+                  {r.matched_buyers.map((b, i) => (
+                    <li key={i}><b>{b.name}</b> — pays up to {money(b.max_price)}
+                      {" "}({b.matched_on}){b.location ? " · " + b.location : ""}</li>
+                  ))}
+                </ul>
+              ) : <p className="card-sub">No buyer on file matches yet — channels below bring buyers and sellers together.</p>}
+              <div className="cards">
+                {r.buyer_channels.map((c) => (
+                  <div className="buyer-card salepoint-card" key={c.key}>
+                    <div className="card-top"><b>🤝 {c.label}</b>
+                      <span className="gate gate-review">{c.badge}</span></div>
+                    <p className="card-sub">{c.note}</p>
+                    <p><a href={c.url} target="_blank" rel="noreferrer">Open {c.label} ↗</a></p>
+                  </div>
+                ))}
+              </div>
+              {r.prepared && (
+                <details open>
+                  <summary>Prepared outreach draft — not sent, your approval first</summary>
+                  <p><b>{r.prepared.subject}</b></p>
+                  <pre className="draft">{r.prepared.body}</pre>
+                  <p className="card-sub">{r.prepared.status}</p>
+                </details>
+              )}
+            </div>
+          ))}
+        </>
+      )}
+      <p className="muted">{cart.note}</p>
     </section>
   );
 }
