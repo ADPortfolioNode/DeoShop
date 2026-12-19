@@ -189,3 +189,11 @@ def test_reuseaddr_not_on_windows_and_curl_bounded():
     assert 'sys.platform != "win32"' in text
     # Health waits bounded: a hanging server must not lock startup.
     assert "--connect-timeout 2 --max-time 3" in text
+
+
+def test_port_standard_shape():
+    text = (REPO / "start.sh").read_text()
+    assert 'for host in ("0.0.0.0", "127.0.0.1")' in text
+    assert "run_bounded 5" in text  # stub-safe proven Python
+    assert "port is already allocated" in text  # compose-up +1 retry
+    assert "is busy — using" in text

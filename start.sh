@@ -28,6 +28,25 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 SESSION_FILE="/tmp/deoshop-session.env"
 
+# Bounded runner: run_bounded SECONDS command... (124 = timed out).
+# Shell functions take the background path (timeout cannot run them).
+run_bounded() {
+    local limit="$1"; shift
+    if [ "$(type -t "$1" 2>/dev/null)" != "function" ]; then
+        if command -v timeout >/dev/null 2>&1; then timeout "$limit" "$@"; return $?; fi
+        if command -v gtimeout >/dev/null 2>&1; then gtimeout "$limit" "$@"; return $?; fi
+    fi
+    "$@" & local pid=$! waited=0
+    while kill -0 "$pid" 2>/dev/null; do
+        if [ "$waited" -ge "$limit" ]; then
+            kill "$pid" 2>/dev/null; sleep 2; kill -9 "$pid" 2>/dev/null
+            wait "$pid" 2>/dev/null; return 124
+        fi
+        sleep 1; waited=$((waited + 1))
+    done
+    wait "$pid"; return $?
+}
+
 valid_port() {
     case "$1" in
         ''|*[!0-9]*) return 1 ;;
@@ -96,14 +115,14 @@ frontend_missing() { [ ! -x frontend/node_modules/.bin/vite ]; }
 PY_CMD=()
 find_python() {
     local cand
-    for cand in python3.12 python3 python; do
-        if command -v "$cand" >/dev/null 2>&1 && "$cand" -c "import sys" >/dev/null 2>&1; then
+    if command -v py >/dev/null 2>&1 && run_bounded 5 py -3 -c "import sys" >/dev/null 2>&1; then
+        PY_CMD=(py -3); return 0
+    fi
+    for cand in python python3.12 python3; do
+        if command -v "$cand" >/dev/null 2>&1 && run_bounded 5 "$cand" -c "import sys" >/dev/null 2>&1; then
             PY_CMD=("$cand"); return 0
         fi
     done
-    if command -v py >/dev/null 2>&1 && py -3 -c "import sys" >/dev/null 2>&1; then
-        PY_CMD=(py -3); return 0
-    fi
     return 1
 }
 
@@ -119,7 +138,7 @@ PROBE_MODE=""
 resolve_probe() {
     [ -n "${PROBE_MODE}" ] && return 0
     local venv_py; venv_py="$(find_venv_python)"
-    if [ -n "${venv_py}" ] && "${venv_py}" -c "import sys" >/dev/null 2>&1; then
+    if [ -n "${venv_py}" ] && run_bounded 5 "${venv_py}" -c "import sys" >/dev/null 2>&1; then
         PROBE_PY=("${venv_py}"); PROBE_MODE="python"; return 0
     fi
     if find_python; then PROBE_PY=("${PY_CMD[@]}"); PROBE_MODE="python"; return 0; fi
@@ -129,31 +148,32 @@ resolve_probe() {
 }
 
 port_free() {
-    # Bind 0.0.0.0, not 127.0.0.1: a holder on any interface (a Docker
-    # 0.0.0.0 host mapping, a LAN IP) holds the port for us too, and a
-    # 127.0.0.1-only test misses it. SO_REUSEADDR only off Windows:
-    # there it lets a second bind succeed over a live holder (false
-    # "free"); on POSIX it stops a TIME_WAIT remnant reading as held.
+    # Bind BOTH 0.0.0.0 and 127.0.0.1: Compose publishes 0.0.0.0, and
+    # on Windows a bind to only one can succeed while another app holds
+    # the other — the port reads free here and Compose fails with the
+    # frontend stopped. SO_REUSEADDR only off Windows: there it lets a
+    # second bind succeed over a live holder (false "free"); on POSIX
+    # it stops a TIME_WAIT remnant reading as held.
     resolve_probe || return 2
     if [ "${PROBE_MODE}" = "python" ]; then
-        "${PROBE_PY[@]}" - "$1" <<'PYEOF' 2>/dev/null
+        run_bounded 5 "${PROBE_PY[@]}" - "$1" <<'PYEOF' 2>/dev/null
 import socket, sys
-s = socket.socket()
-if sys.platform != "win32":
-    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-try:
-    s.bind(("0.0.0.0", int(sys.argv[1])))
-    sys.exit(0)
-except OSError:
-    sys.exit(1)
-finally:
+for host in ("0.0.0.0", "127.0.0.1"):
+    s = socket.socket()
+    if sys.platform != "win32":
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        s.bind((host, int(sys.argv[1])))
+    except OSError:
+        s.close(); sys.exit(1)
     s.close()
+sys.exit(0)
 PYEOF
         return $?
     fi
     local ps="powershell.exe"; [ "${PROBE_MODE}" = "pwsh" ] && ps="pwsh"
-    "${ps}" -NoProfile -NonInteractive -Command \
-        "try { \$l=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Any,$1); \$l.Start(); \$l.Stop(); exit 0 } catch { exit 1 }" \
+    run_bounded 10 "${ps}" -NoProfile -NonInteractive -Command \
+        "try { foreach (\$a in @('0.0.0.0','127.0.0.1')) { \$l=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Parse(\$a),$1); \$l.Start(); \$l.Stop() }; exit 0 } catch { exit 1 }" \
         >/dev/null 2>&1
 }
 
@@ -181,9 +201,9 @@ resolve_port() {
 # can exit early under pipefail). Never fatal — returns 1 when unidentified.
 port_holder() {
     local port="$1" listing="" line=""
-    if command -v ss >/dev/null 2>&1; then listing="$(ss -ltnp 2>/dev/null || true)"; fi
-    if [ -z "$listing" ] && command -v lsof >/dev/null 2>&1; then listing="$(lsof -nP -iTCP:"$port" -sTCP:LISTEN 2>/dev/null || true)"; fi
-    if [ -z "$listing" ] && command -v netstat >/dev/null 2>&1; then listing="$(netstat -ano 2>/dev/null || true)"; fi
+    if command -v ss >/dev/null 2>&1; then listing="$(run_bounded 5 ss -ltnp 2>/dev/null || true)"; fi
+    if [ -z "$listing" ] && command -v lsof >/dev/null 2>&1; then listing="$(run_bounded 5 lsof -nP -iTCP:"$port" -sTCP:LISTEN 2>/dev/null || true)"; fi
+    if [ -z "$listing" ] && command -v netstat >/dev/null 2>&1; then listing="$(run_bounded 5 netstat -ano 2>/dev/null || true)"; fi
     [ -n "$listing" ] || return 1
     while IFS= read -r line; do
         if [[ "$line" =~ :${port}([^0-9]|$) ]]; then
@@ -215,11 +235,7 @@ report_port() {
 docker_works() {
     # Bounded: Docker Desktop stopped/still-starting must not hang here.
     command -v docker >/dev/null 2>&1 || return 1
-    if command -v timeout >/dev/null 2>&1; then
-        timeout 15 docker compose version >/dev/null 2>&1 && timeout 15 docker info >/dev/null 2>&1
-    else
-        docker compose version >/dev/null 2>&1 && docker info >/dev/null 2>&1
-    fi
+    run_bounded 15 docker compose version >/dev/null 2>&1 && run_bounded 15 docker info >/dev/null 2>&1
 }
 
 # --- Decide mode ---
@@ -237,24 +253,24 @@ run_build() {
         find_python || { echo "ERROR: No working Python 3 found." >&2; exit 1; }
         if [ "${from_scratch}" = true ]; then echo "Building from scratch: recreating the venv..."; rm -rf .venv;
         else echo "Creating the venv..."; fi
-        "${PY_CMD[@]}" -m venv .venv
+        run_bounded 300 "${PY_CMD[@]}" -m venv .venv || { echo "ERROR: Could not create the venv." >&2; exit 1; }
     fi
     local pip; pip="$(find_venv_pip)"
     [ -n "${pip}" ] || { echo "ERROR: No venv pip found." >&2; exit 1; }
     echo "Installing backend deps..."
-    "${pip}" install -r backend/requirements.txt
+    run_bounded 900 "${pip}" install -r backend/requirements.txt || { echo "ERROR: Backend deps install failed or took too long." >&2; exit 1; }
     command -v npm >/dev/null 2>&1 || { echo "ERROR: 'npm' not found. Install Node.js, then run ./start.sh --build again." >&2; exit 1; }
     if [ "${from_scratch}" = true ]; then
         echo "Installing frontend deps (clean, from the lockfile)..."
         bash "${SCRIPT_DIR}/stop-dev.sh" >/dev/null 2>&1 || true
         rm -rf frontend/node_modules
-        (cd frontend && npm ci)
+        (cd frontend && run_bounded 900 npm ci) || { echo "ERROR: Frontend install failed or took too long." >&2; exit 1; }
     else
         echo "Installing frontend deps..."
-        (cd frontend && npm install)
+        (cd frontend && run_bounded 900 npm install) || { echo "ERROR: Frontend install failed or took too long." >&2; exit 1; }
     fi
     echo "Building the frontend..."
-    (cd frontend && npm run build)
+    (cd frontend && run_bounded 900 npm run build) || { echo "ERROR: Frontend build failed or took too long." >&2; exit 1; }
 }
 
 if [ "${DOCKER_MODE}" = "native" ]; then
@@ -273,8 +289,11 @@ fi
 # during the build cannot make the check stale: resolve is immediately
 # before starting. ---
 if [ "${DOCKER_MODE}" = "docker" ]; then
-    if [ "${BUILD}" = true ]; then echo "Building the Docker images from scratch..."; docker compose build --no-cache;
-    elif [ "${REBUILD}" = true ]; then echo "Building the Docker images..."; docker compose build; fi
+    if [ "${BUILD}" = true ]; then echo "Building the Docker images from scratch (gives up after 30 minutes)...";
+        run_bounded 1800 docker compose build --no-cache || { echo "ERROR: Docker build failed or took too long. Is Docker Desktop running? Or run ./start.sh --native." >&2; exit 1; }
+    elif [ "${REBUILD}" = true ]; then echo "Building the Docker images (gives up after 15 minutes)...";
+        run_bounded 900 docker compose build || { echo "ERROR: Docker build failed or took too long. Is Docker Desktop running? Or run ./start.sh --native." >&2; exit 1; }
+    fi
 fi
 
 # --- Stop stale DeoShop servers, then resolve ports ---
@@ -331,7 +350,55 @@ if [ "${DOCKER_MODE}" = "docker" ]; then
         echo "DEOSHOP_FE_PORT=${FE_PORT}"
     } > "${SESSION_FILE}"
     echo "Starting the DeoShop Docker stack..."
-    if [ "${NO_BUILD}" = true ]; then docker compose up -d --no-build; else docker compose up -d; fi
+    # +1 retry: if Docker still says a port is taken (probe/Docker can
+    # disagree on Windows, or a holder appeared after the check), bump
+    # the named port, re-resolve both, retry — bounded 10, plain busy
+    # words, never stop the other app.
+    attempt=0
+    while :; do
+        UP_LOG="$(mktemp)"; rc=0
+        if [ "${NO_BUILD}" = true ]; then
+            run_bounded 900 docker compose up -d --no-build >"${UP_LOG}" 2>&1 || rc=$?
+        else
+            run_bounded 900 docker compose up -d >"${UP_LOG}" 2>&1 || rc=$?
+        fi
+        cat "${UP_LOG}"
+        if [ "${rc}" -eq 0 ]; then rm -f "${UP_LOG}"; break; fi
+        if [ "${rc}" -eq 124 ]; then
+            rm -f "${UP_LOG}"
+            echo "ERROR: Docker took too long to start and this stopped waiting. Check Docker Desktop, then retry — or ./start.sh --native." >&2
+            exit 1
+        fi
+        if grep -qiE "port is already allocated|address already in use|bind.*failed|ports are not available" "${UP_LOG}" \
+            && [ "${attempt}" -lt 10 ]; then
+            attempt=$((attempt + 1)); bumped=""
+            if grep -q ":${FE_PORT}" "${UP_LOG}"; then
+                echo "Frontend port ${FE_PORT} is busy — using $((FE_PORT + 1)) instead. Nothing else was stopped."
+                BASE_FE_PORT=$((FE_PORT + 1)); bumped=1
+            fi
+            if grep -q ":${BE_PORT}" "${UP_LOG}"; then
+                echo "Backend port ${BE_PORT} is busy — using $((BE_PORT + 1)) instead. Nothing else was stopped."
+                BASE_BE_PORT=$((BE_PORT + 1)); bumped=1
+            fi
+            if [ -z "${bumped}" ]; then
+                echo "A port is busy — adding one and retrying. Nothing else was stopped."
+                BASE_FE_PORT=$((FE_PORT + 1)); BASE_BE_PORT=$((BE_PORT + 1))
+            fi
+            rm -f "${UP_LOG}"
+            run_bounded 120 run_bounded 120 docker compose down >/dev/null 2>&1 || true
+            BE_PORT="$(resolve_port "${BASE_BE_PORT}")" || port_error "backend" "${BASE_BE_PORT}"
+            FE_PORT="$(resolve_port "${BASE_FE_PORT}")" || port_error "frontend" "${BASE_FE_PORT}"
+            if [ "${FE_PORT}" = "${BE_PORT}" ]; then
+                FE_PORT="$(resolve_port $((FE_PORT + 1)))" || port_error "frontend" "${BASE_FE_PORT}"
+            fi
+            export DEOSHOP_BE_PORT="${BE_PORT}" DEOSHOP_FE_PORT="${FE_PORT}"
+            { echo "DEOSHOP_MODE=docker"; echo "DEOSHOP_BE_PORT=${BE_PORT}"; echo "DEOSHOP_FE_PORT=${FE_PORT}"; } > "${SESSION_FILE}"
+            continue
+        fi
+        rm -f "${UP_LOG}"
+        echo "ERROR: 'docker compose up' failed. Is Docker Desktop running? Or run ./start.sh --native." >&2
+        exit 1
+    done
 else
     "${VENV_PY}" -m uvicorn backend.main:app --host 127.0.0.1 --port "${BE_PORT}" > /tmp/deoshop-be.log 2>&1 &
     BE_PID=$!
@@ -361,8 +428,8 @@ fail_startup() {
     if [ "${TEST_REQUESTED}" = true ]; then echo "STARTUP TEST FAILED" >&2;
     else echo "DeoShop failed to come up; stopping what was started." >&2; fi
     if [ "${DOCKER_MODE}" = "docker" ]; then
-        docker compose logs --tail 20 >&2 || true
-        docker compose down >/dev/null 2>&1 || true
+        run_bounded 20 docker compose logs --tail 20 >&2 || true
+        run_bounded 120 docker compose down >/dev/null 2>&1 || true
         rm -f "${SESSION_FILE}"
     else
         echo "--- backend log (tail) ---" >&2; tail -20 /tmp/deoshop-be.log >&2 || true
