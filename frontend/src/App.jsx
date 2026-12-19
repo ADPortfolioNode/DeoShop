@@ -72,6 +72,7 @@ function ItemCard({ item, onOpen, index = 0 }) {
         <span className="card-top">
           <span className="card-title">{item.title}</span>
           {item.seed && <span className="demo-tag">DEMO DATA</span>}
+          {item.meta?.source_system === "stainlessdeoism" && <span className="demo-tag">YOUR STORE</span>}
         </span>
         <span className="card-sub">
           {item.source || "—"} · {item.location || "—"} · {item.condition || "—"}
@@ -490,6 +491,7 @@ function ConfigView({ config, onSaved }) {
   if (!draft) return <p className="muted">Loading config…</p>;
   const setSource = (k, v) => setDraft({ ...draft, sources: { ...draft.sources, [k]: v } });
   const setSeller = (k, v) => setDraft({ ...draft, seller: { ...draft.seller, [k]: v } });
+  const setStainless = (k, v) => setDraft({ ...draft, stainless: { ...(draft.stainless || {}), [k]: v } });
   const save = async () => {
     await api("/api/config", { method: "POST", body: JSON.stringify(draft) });
     setSaved("Saved.");
@@ -521,6 +523,14 @@ function ConfigView({ config, onSaved }) {
       <label>LinkedIn<input value={draft.seller.linkedin || ""} onChange={(e) => setSeller("linkedin", e.target.value)} /></label>
       <label>GitHub<input value={draft.seller.github || ""} onChange={(e) => setSeller("github", e.target.value)} /></label>
       <label>Website<input value={draft.seller.website || ""} onChange={(e) => setSeller("website", e.target.value)} /></label>
+      <h3>Your store — StainlessDeoism.biz</h3>
+      <label className="check">
+        <input type="checkbox" checked={draft.stainless?.autoload !== false}
+          onChange={(e) => setStainless("autoload", e.target.checked)} />
+        Load my store products automatically
+      </label>
+      <p className="muted">Products, photos and prices load from your store's public feed — no login or password. Refresh updates them in place, never duplicates.</p>
+      <label>Store address<input value={draft.stainless?.store_url || ""} onChange={(e) => setStainless("store_url", e.target.value)} /></label>
       <button className="btn primary" onClick={save}>Save config</button>
       {saved && <p className="good">{saved}</p>}
       <h3>Money ledger — admin only</h3>
@@ -882,7 +892,65 @@ function WorkflowSearch({ onOpen, onAdd }) {
   );
 }
 
-function RetailDashboard({ dash, onOpen, onAdd }) {
+
+/* --- StainlessDeoism.biz autoload (Deo 2026-12-18) ---
+   Free retail API: WooCommerce Store API is public and keyless, so
+   Deo's own store products load themselves on home — photos, prices,
+   scored like everything else. Sample-only / needs-key free APIs are
+   listed with honest badges, never loaded as real stock. */
+function StainlessAutoload({ onLoaded }) {
+  const [state, setState] = useState(null);
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+  const load = async (force) => {
+    setBusy(true);
+    try {
+      const res = await api("/api/stainless/autoload", {
+        method: "POST", body: JSON.stringify({ force: !!force }),
+      });
+      setState(res);
+      setMsg(res.plain || "");
+      if (res.fetched && res.counts && (res.counts.added > 0 || res.counts.updated > 0) && onLoaded) onLoaded();
+    } catch (e) {
+      setMsg("Your store products could not load just now — tap Refresh from my store to try again.");
+    } finally { setBusy(false); }
+  };
+  useEffect(() => { load(false); }, []);
+  return (
+    <section className="workflow-search" aria-label="Your StainlessDeoism.biz products">
+      <h2>🛍️ Your store products — loaded automatically</h2>
+      <p className="muted">
+        {state
+          ? `${state.products_in_catalog} StainlessDeoism.biz products are in your shop below, with store photos and prices. No login needed — the store's public product feed does it.`
+          : "Loading your StainlessDeoism.biz products…"}
+      </p>
+      {msg && <p className="concierge">{msg}</p>}
+      <div className="row">
+        <button className="btn primary" onClick={() => load(true)} disabled={busy}>
+          {busy ? "Checking your store…" : "Refresh from my store"}
+        </button>
+        <a className="btn" href="https://stainlessdeoism.biz" target="_blank" rel="noreferrer">Open my store ↗</a>
+      </div>
+      {state?.free_apis && (
+        <details>
+          <summary>Free retail product APIs — what DeoShop found</summary>
+          <ul className="sales">
+            {state.free_apis.map((a) => (
+              <li key={a.key}>
+                <b>{a.label}</b>{" "}
+                <span className="gate gate-review">{a.badge}</span>
+                <span className="card-sub"> — {a.note}</span>{" "}
+                <a href={a.url} target="_blank" rel="noreferrer">Open ↗</a>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </section>
+  );
+}
+
+function RetailDashboard({ dash, onOpen, onAdd, onLoaded }) {
   const cat = useCatalog(dash ? dash.items : []);
   if (!dash) return <p className="muted">Loading your shop…</p>;
   const c = dash.counts;
@@ -890,6 +958,7 @@ function RetailDashboard({ dash, onOpen, onAdd }) {
   return (
     <div>
       <ResaleStart />
+      <StainlessAutoload onLoaded={onLoaded} />
       <WorkflowSearch onOpen={onOpen} onAdd={onAdd} />
       <h2>Your shop</h2>
       <p className="concierge">🤝 {dash.rule}</p>
@@ -1046,7 +1115,7 @@ export default function App() {
         {open ? (
           <ItemDetail item={open} config={config} onBack={() => setOpen(null)} onChanged={closeAndRefresh} />
         ) : tab === "home" ? (
-          <RetailDashboard dash={dash} onOpen={openItem} onAdd={() => go("add")} />
+          <RetailDashboard dash={dash} onOpen={openItem} onAdd={() => go("add")} onLoaded={refresh} />
         ) : tab === "salepoints" ? (
           <SalepointsTab />
         ) : tab === "add" ? (

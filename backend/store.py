@@ -29,6 +29,12 @@ DEFAULT_CONFIG = {
     # Marketplace fee assumption, editable in Config. Profit is
     # sale price - buy-in - (fee_rate * sale price).
     "fee_rate": 0.10,
+    # StainlessDeoism.biz products autoload from the store's public
+    # WooCommerce feed (no login). Turn off in Config to stop it.
+    "stainless": {
+        "store_url": "https://stainlessdeoism.biz",
+        "autoload": True,
+    },
     "seller": {
         "name": "Anthony Dickerson",
         "contact": "deoism@gmail.com",
@@ -76,6 +82,8 @@ def get_config() -> dict:
     merged.update(cfg)
     merged["sources"] = {**DEFAULT_CONFIG["sources"], **cfg.get("sources", {})}
     merged["seller"] = {**DEFAULT_CONFIG["seller"], **cfg.get("seller", {})}
+    merged["stainless"] = {**DEFAULT_CONFIG["stainless"],
+                           **cfg.get("stainless", {})}
     return merged
 
 

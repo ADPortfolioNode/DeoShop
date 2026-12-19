@@ -13,7 +13,7 @@ from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from . import audit_ledger, hustle, resale, salepoints, scoring, sources as source_adapters, store, trends, workflow
+from . import audit_ledger, hustle, resale, retail_apis, salepoints, scoring, sources as source_adapters, store, trends, workflow
 from .repository import BuyerRepository, ConfigRepository, ItemRepository, SearchRepository
 
 items_repo = ItemRepository()
@@ -169,6 +169,9 @@ def post_config(cfg: dict):
         merged["sources"] = {**current["sources"], **cfg["sources"]}
     if "seller" in cfg:
         merged["seller"] = {**current["seller"], **cfg["seller"]}
+    if "stainless" in cfg:
+        merged["stainless"] = {**current.get("stainless", {}),
+                               **cfg["stainless"]}
     saved = config_repo.save(merged)
     audit_ledger.record("security", "config_saved", "config", "config",
                         detail={"sources": saved.get("sources", {})})
@@ -589,3 +592,35 @@ def resale_paste_delete(paste_id: str):
     if not resale.delete_paste(paste_id):
         raise HTTPException(404, "pasted listing not found")
     return {"deleted": paste_id, "ranked_pastes": resale.list_pastes()}
+
+
+# --- Free retail APIs + StainlessDeoism autoload (Deo 2026-12-18) ---
+# WooCommerce Store API is free/keyless/public: stainlessdeoism.biz
+# products autoload into the catalog (photos/prices, upsert, never
+# duplicates). Sample-only and needs-key APIs are labelled honestly.
+
+
+@app.get("/api/retail-apis")
+def retail_apis_status():
+    return {"free_apis": retail_apis.free_apis(),
+            "stainless": retail_apis.status()}
+
+
+@app.get("/api/stainless/status")
+def stainless_status():
+    return retail_apis.status()
+
+
+class StainlessAutoloadIn(BaseModel):
+    force: bool = False
+
+
+@app.post("/api/stainless/autoload")
+def stainless_autoload(body: StainlessAutoloadIn):
+    result = retail_apis.autoload(force=body.force)
+    if result.get("fetched"):
+        audit_ledger.record(
+            "user", "stainless_autoloaded", "stainless", "stainlessdeoism.biz",
+            detail={"status": result.get("last_status"),
+                    "counts": result.get("counts")})
+    return result
