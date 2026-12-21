@@ -37,11 +37,25 @@ export function matchesQuery(item, query) {
   return q.split(/\s+/).every((word) => hay.includes(word));
 }
 
-// Category + tag facets with live counts, derived from the data.
+// The one source label every screen uses (Deo 2026-12-21: items
+// visible from each source, filter works across all sources).
+export function sourceOf(item) {
+  const s = String(item.source || "").trim();
+  if (s) return s;
+  const sys = item.meta && item.meta.source_system;
+  if (sys === "stainlessdeoism") return "StainlessDeoism.biz";
+  if (sys === "deliverable_find") return "Deliverable find";
+  return "No source named";
+}
+
+// Category + tag + source facets with live counts, derived from data.
 export function facets(items) {
   const categories = new Map();
   const tags = new Map();
+  const sources = new Map();
   for (const item of items) {
+    const src = sourceOf(item);
+    sources.set(src, (sources.get(src) || 0) + 1);
     const cat = (item.category || "").trim();
     if (cat) categories.set(cat, (categories.get(cat) || 0) + 1);
     for (const tag of Array.isArray(item.tags) ? item.tags : []) {
@@ -53,6 +67,7 @@ export function facets(items) {
   return {
     categories: [...categories].map(([name, count]) => ({ name, count })).sort(byCountThenName),
     tags: [...tags].map(([name, count]) => ({ name, count })).sort(byCountThenName),
+    sources: [...sources].map(([name, count]) => ({ name, count })).sort(byCountThenName),
   };
 }
 
@@ -66,10 +81,12 @@ const COMPARATORS = {
   title: (a, b) => String(a.title || "").localeCompare(String(b.title || "")),
 };
 
-// filter: { query, category, tag, freeOnly } — empty means "all".
-export function applyCatalog(items, { query = "", category = "", tag = "", freeOnly = false, sort = "likely" } = {}) {
+// filter: { query, category, tag, source, freeOnly } — empty = "all".
+// Source filter works across every source in the catalog.
+export function applyCatalog(items, { query = "", category = "", tag = "", source = "", freeOnly = false, sort = "likely" } = {}) {
   const out = items.filter((item) =>
     matchesQuery(item, query) &&
+    (!source || sourceOf(item) === source) &&
     (!category || (item.category || "") === category) &&
     (!tag || (Array.isArray(item.tags) && item.tags.includes(tag))) &&
     (!freeOnly || !(num(item.buy_in) > 0))
