@@ -1205,7 +1205,7 @@ function StainlessAutoload({ onLoaded }) {
       (Deo owns it), other free sources.
    2. Then find buyers for products, including wholesale. */
 function SourceMenu({ onLoaded }) {
-  const [on, setOn] = useState({ google: true, stainless: true, free: true });
+  const [on, setOn] = useState({ google: true, stainless: true, free: true, gov: true });
   const [q, setQ] = useState("");
   const toggle = (k) => setOn({ ...on, [k]: !on[k] });
   const googleUrl = "https://www.google.com/search?tbm=shop&q=" +
@@ -1228,6 +1228,8 @@ function SourceMenu({ onLoaded }) {
           "Google Shopping has no free keyless API, so DeoShop never fakes its prices. Type a product, open Google Shopping, paste a find below to score it.")}
         {card("stainless", "🛍️ StainlessDeoism.biz — your store", "AUTOLOADS",
           "Your own store. Its products load into the menu below by themselves, with photos and prices.")}
+        {card("gov", "🏛️ Government auctions", "GSA SURPLUS",
+          "GovAuctions/GSA surplus lots on the purchase side: sold comps, likely keep, plain bid ceiling. Bid by hand — never automated.")}
         {card("free", "🆓 Other free sources", "LIVE + OPEN BY HAND",
           "OfferUp and Poshmark prices are live. Craigslist and Facebook Marketplace open by hand — never scraped, never guessed.")}
       </div>
@@ -1242,6 +1244,7 @@ function SourceMenu({ onLoaded }) {
         </div>
       )}
       {on.stainless && <p className="concierge">🛍️ Your store products load at the top of Step 1 — look for “Get products”.</p>}
+      {on.gov && <p className="concierge">🏛️ Government auctions search is in Step 1 under Get products — look for “Government auctions”.</p>}
       {on.free && <p className="concierge">🆓 Free sources search from the “Get products” box at the top of Step 1.</p>}
     </section>
   );
@@ -1307,6 +1310,100 @@ function ProductLoader({ count, onLoaded }) {
   );
 }
 
+/* --- Government auctions purchase side (Deo 2026-12-20) ---
+   GovAuctions/GSA surplus lots in Find items: live lots, sold
+   comps, likely keep, plain bid ceiling, Trends cardinal.
+   No bidding automation — bid by hand at the source link. */
+function GovAuctions() {
+  const [query, setQuery] = useState("");
+  const [stateCode, setStateCode] = useState("NY");
+  const [status, setStatus] = useState("Government surplus lots — search what to buy, see sold comps and your bid ceiling before you bid by hand.");
+  const [result, setResult] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const search = async () => {
+    if (!query.trim()) { setStatus("Type what to look for first — forklift, laptop, tools…"); return; }
+    setBusy(true); setStatus("Searching government auctions for “" + query.trim() + "”…");
+    try {
+      const res = await api("/api/govauctions/search", {
+        method: "POST",
+        body: JSON.stringify({ query: query.trim(), state: stateCode.trim() }),
+      });
+      setResult(res);
+      setStatus(res.count > 0
+        ? res.count + " live government lots found. Bid ceiling is plain on each card — bid by hand at the source link."
+        : "No live lots came back (" + res.listings_status + "). Comps: " + res.comps_status + ". Try plainer words or open GovAuctions by hand.");
+    } catch (e) {
+      setStatus("Government auction search could not finish: " + e.message);
+    } finally { setBusy(false); }
+  };
+  return (
+    <section className="workflow-search gov-auctions" aria-label="Government auctions purchase search">
+      <h3>🏛️ Government auctions — buy surplus, flip it</h3>
+      <p className="concierge" aria-live="polite">{status}</p>
+      <div className="workflow-row">
+        <label className="workflow-query">Search government surplus lots
+          <input value={query} onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") search(); }}
+            placeholder="Forklift, laptop, tools" aria-label="Search government surplus lots" />
+        </label>
+        <label className="workflow-query">State
+          <input value={stateCode} onChange={(e) => setStateCode(e.target.value)}
+            placeholder="NY" aria-label="Government auction state" />
+        </label>
+        <button className="btn primary workflow-go" onClick={search} disabled={busy}>
+          {busy ? "Working…" : "Search government auctions"}</button>
+      </div>
+      {result && result.comps && (
+        <p className="muted">Sold comps for “{result.query}”: median {money(result.comps.median)}
+          {result.comps.p25 !== null && <> · p25 {money(result.comps.p25)}</>}
+          {result.comps.p75 !== null && <> · p75 {money(result.comps.p75)}</>}
+          {result.comps.confidence && <> · confidence {result.comps.confidence}</>}</p>
+      )}
+      {result && result.comps_status === "needs_key" && (
+        <p className="muted">Sold comps need a free GovAuctions API key in .env
+          (GOVAUCTIONS_API_KEY, 100 free/month) — no bid ceiling is guessed without comps.{" "}
+          <a href={result.developers_url} target="_blank" rel="noreferrer">Get a free key ↗</a></p>
+      )}
+      {result && result.lots.length > 0 && (
+        <div className="cards">
+          {result.lots.map((lot) => (
+            <article className="buyer-card salepoint-card" key={lot.id || lot.title}>
+              <b>{lot.title}</b>{" "}
+              <span className="gate gate-review">GOV AUCTION</span>
+              <p className="card-sub">
+                Current bid {money(lot.current_bid)}
+                {lot.effective_bid !== null && lot.effective_bid !== lot.current_bid &&
+                  <> · with premium {money(lot.effective_bid)}</>}
+                {lot.location && <> · {lot.location}{lot.state ? ", " + lot.state : ""}</>}
+                {lot.ends_at && <> · ends {lot.ends_at}</>}
+              </p>
+              {lot.bid_ceiling !== null ? (
+                <p className="card-sub">
+                  Resale estimate {money(lot.resale_estimate)} · likely keep {money(lot.likely_keep)} ·
+                  flip score {lot.flip_score}/100<br />
+                  <b>Bid ceiling {money(lot.bid_ceiling)}</b> — {lot.verdict}
+                </p>
+              ) : <p className="card-sub">{lot.verdict}</p>}
+              <p className="card-sub">
+                Google Trends cardinal: {lot.trend_cardinal.direction}
+                {lot.trend_cardinal.velocity_pct !== null &&
+                  " (" + (lot.trend_cardinal.velocity_pct * 100).toFixed(0) + "%)"}
+                {" "}· {lot.trend_cardinal.region} · {lot.trend_cardinal.timeframe}{" "}
+                <a href={lot.trend_cardinal.explore_url} target="_blank" rel="noreferrer">Trends ↗</a>
+              </p>
+              <a className="btn" href={lot.source_url} target="_blank" rel="noreferrer">
+                Bid by hand at source ↗</a>
+              <p className="muted">DeoShop never bids for you. Inspect, factor pickup/transport.</p>
+            </article>
+          ))}
+        </div>
+      )}
+      {result && <p className="muted">{result.note}</p>}
+    </section>
+  );
+}
+
+
 function WorkflowHome({ dash, error, onOpen, onAdd, onLoaded }) {
   const [step, setStep] = useState(1);
   const [selected, setSelected] = useState([]);
@@ -1342,6 +1439,7 @@ function WorkflowHome({ dash, error, onOpen, onAdd, onLoaded }) {
         {head(1, "Find items", "autoload menu: Google, your store, free sources")}
         {step === 1 && (<div>
           <ProductLoader count={dash.items.length} onLoaded={onLoaded} />
+          <GovAuctions />
           <h3>Your products — tap one, then Step 2 finds its buyers</h3>
           {dash.items.length === 0 ? (
             <p className="concierge">No products yet — your store is loading above.

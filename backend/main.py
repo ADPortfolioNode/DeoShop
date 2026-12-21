@@ -13,7 +13,7 @@ from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from . import audit_ledger, deliverable, flipcart, hustle, resale, retail_apis, salepoints, scoring, sources as source_adapters, store, trends, workflow
+from . import audit_ledger, deliverable, flipcart, govauctions, hustle, resale, retail_apis, salepoints, scoring, sources as source_adapters, store, trends, workflow
 from .repository import BuyerRepository, ConfigRepository, ItemRepository, SearchRepository
 
 items_repo = ItemRepository()
@@ -22,6 +22,7 @@ searches_repo = SearchRepository()
 config_repo = ConfigRepository()
 trend_service = trends.TrendService()
 salepoint_service = salepoints.SalepointService()
+govauction_service = govauctions.GovAuctionsService()
 
 APP_NAME = "DeoShop"
 VERSION = "0.5.0"
@@ -653,6 +654,46 @@ def deliverable_find(body: DeliverableFindIn):
                         detail={"listings_found": result["listings_found"],
                                 "flippable": len(result["flippable"]),
                                 "counts": result["counts"]})
+    return result
+
+
+# --- Government auctions purchase side (Deo 2026-12-20) ---
+# GovAuctions/GSA surplus in Find items: live lots, sold comps,
+# flip scoring likely keep, plain bid ceiling, Trends cardinal.
+# No bidding automation — bid by hand at the source link.
+
+
+class GovAuctionSearchIn(BaseModel):
+    query: str
+    state: str = ""
+    zip_code: str = ""
+    radius_miles: int | None = None
+    max_bid: float | None = None
+
+
+@app.get("/api/govauctions/status")
+def govauctions_status():
+    return govauction_service.status()
+
+
+@app.post("/api/govauctions/search")
+def govauctions_search(body: GovAuctionSearchIn):
+    query = body.query.strip()
+    if not query:
+        raise HTTPException(400, "type what to look for at government auctions first")
+    if body.max_bid is not None and body.max_bid < 0:
+        raise HTTPException(400, "max bid cannot be below free")
+    fee_rate = config_repo.get().get("fee_rate", 0.10)
+    # Trends cardinal from cache only — search never hammers Google.
+    trend_signal = trend_service.cached_signal(query.lower())
+    result = govauction_service.search(
+        query, state=body.state.strip().upper(), zip_code=body.zip_code.strip(),
+        radius_miles=body.radius_miles, max_bid=body.max_bid,
+        fee_rate=fee_rate, trend_signal=trend_signal)
+    audit_ledger.record("user", "govauctions_searched", "govauctions", query,
+                        detail={"lots": result["count"],
+                                "listings_status": result["listings_status"],
+                                "comps_status": result["comps_status"]})
     return result
 
 
