@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { SORTS, applyCatalog, facets } from "./catalog.js";
+import { SORTS, applyCatalog, facets, sourceOf } from "./catalog.js";
+import { CONCIERGE_HELP, parseCommand } from "./concierge.js";
 
 /* Sin City shell, COLOR products (Deo 2026-12-18): the website is
    black-and-white; each product pops in full color. With no photo yet,
@@ -76,7 +77,7 @@ function ItemCard({ item, onOpen, index = 0 }) {
           {item.meta?.source_system === "deliverable_find" && <span className="demo-tag">DELIVERABLE FIND</span>}
         </span>
         <span className="card-sub">
-          {item.source || "—"} · {item.location || "—"} · {item.condition || "—"}
+          Source: {sourceOf(item)} · {item.location || "—"} · {item.condition || "—"}
         </span>
         <span className="card-hero">
           <span className="card-amounts">
@@ -563,13 +564,14 @@ function useCatalog(items) {
   const [category, setCategory] = useState("");
   const [tag, setTag] = useState("");
   const [freeOnly, setFreeOnly] = useState(false);
+  const [source, setSource] = useState("");
   const [sort, setSort] = useState("likely");
   const f = useMemo(() => facets(items), [items]);
   const shown = useMemo(
-    () => applyCatalog(items, { query, category, tag, freeOnly, sort }),
-    [items, query, category, tag, freeOnly, sort]
+    () => applyCatalog(items, { query, category, tag, source, freeOnly, sort }),
+    [items, query, category, tag, source, freeOnly, sort]
   );
-  return { query, setQuery, category, setCategory, tag, setTag, freeOnly, setFreeOnly, sort, setSort, facets: f, shown };
+  return { query, setQuery, category, setCategory, tag, setTag, source, setSource, freeOnly, setFreeOnly, sort, setSort, facets: f, shown };
 }
 
 function CatalogBar({ cat, total }) {
@@ -586,6 +588,19 @@ function CatalogBar({ cat, total }) {
           </select>
         </label>
       </div>
+      {cat.facets.sources.length > 0 && (
+        <div className="chip-row">
+          <span className="chip-label">Source</span>
+          <button className={"chip" + (!cat.source ? " on" : "")} onClick={() => cat.setSource("")}>All sources <span className="n">{total}</span></button>
+          {cat.facets.sources.map((s) => (
+            <button key={s.name} className={"chip" + (cat.source === s.name ? " on" : "")}
+              aria-label={"Filter source " + s.name}
+              onClick={() => cat.setSource(cat.source === s.name ? "" : s.name)}>
+              {s.name} <span className="n">{s.count}</span>
+            </button>
+          ))}
+        </div>
+      )}
       {cat.facets.categories.length > 0 && (
         <div className="chip-row">
           <span className="chip-label">Category</span>
@@ -1408,9 +1423,83 @@ function WorkflowHome({ dash, error, onOpen, onAdd, onLoaded }) {
   const [step, setStep] = useState(1);
   const [selected, setSelected] = useState([]);
   const [selMsg, setSelMsg] = useState("");
+  const [cartKey, setCartKey] = useState(0);
+  const [cmd, setCmd] = useState("");
+  const [cmdMsg, setCmdMsg] = useState("");
   const toggleSel = (id) => setSelected((cur) =>
     cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]);
   const cat = useCatalog(dash ? dash.items : []);
+  // Handoff verified end-to-end (Deo 2026-12-21): post each selected
+  // item, read the cart back, only claim added for ids the cart
+  // actually holds, and refresh the rendered cart (cartKey). The old
+  // code posted then left FlipCart on refreshKey={0} — backend had
+  // the items, screen said "Cart is empty", message lied.
+  const addSelected = async (ids = selected) => {
+    if (!ids.length) { setSelMsg("Tick at least one item in Step 2 first."); return false; }
+    try {
+      for (const id of ids) {
+        await api("/api/flip-cart/add", { method: "POST",
+          body: JSON.stringify({ item_id: id }) });
+      }
+      const cart = await api("/api/flip-cart");
+      const inCart = new Set(cart.rows.map((r) => r.item.id));
+      const missing = ids.filter((id) => !inCart.has(id));
+      setCartKey((k) => k + 1);
+      if (missing.length) {
+        setSelMsg("Cart check: " + (ids.length - missing.length) + " of " + ids.length +
+          " selected are in the flip cart below — " + missing.length + " did not land, tap Add again.");
+        return false;
+      }
+      setSelMsg(ids.length + " selected item" + (ids.length === 1 ? "" : "s") +
+        " added to the flip cart below — verified in cart, buyers wholesale included matched there.");
+      return true;
+    } catch (e) {
+      setSelMsg("Could not add to flip cart: " + e.message + " — nothing claimed added, try again.");
+      return false;
+    }
+  };
+  const findBuyers = async () => { await addSelected(); setStep(3); };
+  // Concierge: voice + typed commands run the SAME handlers as taps.
+  const runCommand = async (text) => {
+    const items = dash ? dash.items : [];
+    const sources = cat.facets.sources.map((s) => s.name);
+    const c = parseCommand(text, items, sources);
+    const say = (m) => setCmdMsg(m);
+    switch (c.action) {
+      case "help": say(CONCIERGE_HELP); break;
+      case "step": setStep(c.step); say("Step " + c.step + " open."); break;
+      case "find-buyers": await findBuyers(); say("Selected added to flip cart, Step 3 buyers open."); break;
+      case "add-selected": setStep(3); say(await addSelected() ? "Added — see flip cart below." : "See cart message below."); break;
+      case "select-all": setSelected(cat.shown.map((i) => i.id)); setStep(2);
+        say(cat.shown.length + " shown items selected" + (cat.source ? " from " + cat.source : "") + "."); break;
+      case "select-none": setSelected([]); say("Selection cleared."); break;
+      case "select": setSelected((cur) => [...new Set([...cur, ...c.ids])]); setStep(2);
+        say("Selected: " + c.titles.join(", ") + "."); break;
+      case "filter-source": cat.setSource(c.source); setStep(1);
+        say(c.source ? "Showing only " + c.source + " items." : "Showing all sources."); break;
+      case "unknown-source": say("No source named “" + c.heard + "”. Sources: " + c.sources.join(", ") + "."); break;
+      case "search": cat.setQuery(c.query); setStep(1); say("Searching products for “" + c.query + "”."); break;
+      case "clear-filters": cat.setQuery(""); cat.setCategory(""); cat.setTag(""); cat.setSource(""); cat.setFreeOnly(false);
+        say("Filters cleared — all sources, all products."); break;
+      case "free-only": cat.setFreeOnly(true); setStep(1); say("Free only on."); break;
+      case "prepare": try { await api("/api/flip-cart/prepare", { method: "POST" }); setCartKey((k) => k + 1); setStep(3);
+        say("Flip prepared — drafts in cart below, nothing sent."); } catch (e) { say("Prepare failed: " + e.message); } break;
+      case "confirm": try { await api("/api/flip-cart/confirm", { method: "POST", body: JSON.stringify({ step: "confirm" }) });
+        setCartKey((k) => k + 1); setStep(3); say("Confirmed — drafts still need your exact-text approval."); }
+        catch (e) { say("Confirm failed: " + e.message); } break;
+      case "open": { const it = items.find((i) => i.id === c.id); if (it) onOpen(it); say("Opened " + c.title + "."); } break;
+      default: say("Didn't catch that. " + CONCIERGE_HELP);
+    }
+  };
+  const voice = () => {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) { setCmdMsg("Voice is not available in this browser — type the command, same concierge."); return; }
+    const rec = new SR(); rec.lang = "en-US";
+    setCmdMsg("Listening… say a command, e.g. “add selected to flip cart”.");
+    rec.onresult = (e) => { const t = e.results[0][0].transcript; setCmd(t); runCommand(t); };
+    rec.onerror = () => setCmdMsg("Voice did not catch that — type the command instead.");
+    rec.start();
+  };
   if (!dash) return (
     <div><h2>Flip workflow</h2>
       <p className="concierge">{error
@@ -1429,6 +1518,17 @@ function WorkflowHome({ dash, error, onOpen, onAdd, onLoaded }) {
     <div>
       <h2>Flip workflow</h2>
       <p className="concierge">Step 1: Find items. Step 2: You select items. Step 3: Find buyers for the selected, including wholesale. That is the whole flip workflow.</p>
+      <section className="workflow-search" aria-label="Concierge commands">
+        <h3>🤝 Concierge — say it or type it</h3>
+        <div className="row">
+          <input value={cmd} onChange={(e) => setCmd(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") runCommand(cmd); }}
+            placeholder="add selected to flip cart" aria-label="Concierge command" />
+          <button className="btn primary" onClick={() => runCommand(cmd)}>Ask concierge</button>
+          <button className="btn" onClick={voice} aria-label="Voice command">🎤 Voice</button>
+        </div>
+        {cmdMsg && <p className="concierge" aria-live="polite">{cmdMsg}</p>}
+      </section>
       <div className="stat-grid">
         <div className="stat"><b>{c.items}</b><span>Products</span></div>
         <div className="stat"><b>{c.free_items}</b><span>Free to get</span></div>
@@ -1462,26 +1562,31 @@ function WorkflowHome({ dash, error, onOpen, onAdd, onLoaded }) {
       <section className="workflow-search" aria-label="Step 2 select items">
         {head(2, "Select items", selected.length + " selected — tick what you want to flip")}
         {step === 2 && (<div>
+          <CatalogBar cat={cat} total={dash.items.length} />
           <div className="row">
-            <button className="btn" onClick={() => setSelected(dash.items.map((i) => i.id))}>Select all</button>
+            <button className="btn" onClick={() => setSelected(cat.shown.map((i) => i.id))}>Select all</button>
             <button className="btn" onClick={() => setSelected([])}>Select none</button>
             <b>{selected.length} selected</b>
+            <span className="muted">Showing {cat.shown.length} of {dash.items.length}
+              {cat.source ? " from " + cat.source : " from all sources"}</span>
           </div>
           <ul className="sales">
-            {dash.items.map((it) => (
+            {cat.shown.map((it) => (
               <li key={it.id}>
                 <label className="flip-toggle">
                   <input type="checkbox" checked={selected.includes(it.id)}
                     aria-label={"Select " + it.title}
                     onChange={() => toggleSel(it.id)} />
                   <span><b>{it.title}</b> — likely keep {money(it.likely_profit)}
+                    {" · Source: " + sourceOf(it)}
                     {it.meta?.source_system === "stainlessdeoism" ? " · YOUR STORE" : ""}</span>
                 </label>
               </li>
             ))}
           </ul>
+          {cat.shown.length === 0 && <p className="muted">No items from this source/filter — tap All sources above.</p>}
           <button className="btn primary" disabled={selected.length === 0}
-            onClick={() => setStep(3)}>
+            onClick={findBuyers}>
             {selected.length === 0 ? "Tick at least one item first"
               : "Find buyers for " + selected.length + " selected →"}</button>
           <button className="btn" onClick={() => setStep(1)}>← Back to Step 1: Find items</button>
@@ -1492,20 +1597,14 @@ function WorkflowHome({ dash, error, onOpen, onAdd, onLoaded }) {
         {step === 3 && (<div>
           <p className="concierge">{selected.length} selected item{selected.length === 1 ? "" : "s"} carried through: {dash.items.filter((i) => selected.includes(i.id)).map((i) => i.title).join(", ") || "none yet — go back to Step 2 and tick items"}</p>
           {selected.length > 0 && (
-            <button className="btn primary" onClick={async () => {
-              for (const id of selected) {
-                await api("/api/flip-cart/add", { method: "POST",
-                  body: JSON.stringify({ item_id: id }) });
-              }
-              setSelMsg(selected.length + " selected items added to the flip cart below — buyers, wholesale included, are matched there.");
-            }}>Add selected to flip cart</button>
+            <button className="btn primary" onClick={() => addSelected()}>Add selected to flip cart</button>
           )}
           {selMsg && <p className="muted">{selMsg}</p>}
           <p className="muted">Pick a product in Step 1, add it to the flip cart,
             and DeoShop finds people looking to purchase it — retail buyers,
             wholesale and bulk purchasers, and merchants looking for products.
             Outreach is drafted for you and never sent without your approval.</p>
-          <FlipCart onOpen={onOpen} refreshKey={0} />
+          <FlipCart onOpen={onOpen} refreshKey={cartKey} />
           <SalepointsTab />
           <button className="btn" onClick={() => setStep(2)}>← Back to Step 2: Select items</button>
         </div>)}
