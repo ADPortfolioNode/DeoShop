@@ -41,7 +41,7 @@ handlers.
 - [x] Denise rendered: 224 controls, each source verified, buyer
       match panel, 0 page errors; screenshot your_files/deoshop-buyer-match/
 - [x] Targeted + full suite zero regression, frontend build compiled
-- [ ] Merge once, one approval, only on Deo's go
+- [x] Merge once on Deo's go (PR #17, main f9cadeaa)
 - [ ] Live proof on Deo's machine
 - [ ] Reclaim dojo resources + cleanup (only at 100%)
 
@@ -66,7 +66,7 @@ handlers.
       contrast white-on-noir, 0 page errors; screenshot
       your_files/deoshop-wholesale/denise-wholesale.png
 - [x] Targeted + full suite zero regression (131 passed), build ok
-- [ ] Merge once, one approval, only on Deo's go
+- [x] Merge once on Deo's go (PR #17, main f9cadeaa)
 - [ ] Live proof on Deo's machine
 - [ ] Reclaim dojo resources + cleanup (only at 100%)
 
@@ -87,6 +87,56 @@ handlers.
       tools show/hide, mobile 390/390 no bleed, white-on-noir,
       0 page errors; screenshot your_files/deoshop-simple-guided/
 - [x] Targeted + full suite zero regression (136 passed), build ok
-- [ ] Merge once, one approval, only on Deo's go
+- [x] Merge once on Deo's go (PR #17, main f9cadeaa)
 - [ ] Live proof on Deo's machine
+- [ ] Reclaim dojo resources + cleanup (only at 100%)
+
+## Printful costs + wholesale outlets batch (2026-12-21, dojo, NOT merged)
+- [x] Printful vendor: buy-in = base variant cost + $5 customization
+      (Deo rule); highest variant recorded, low/high shown
+- [x] Honest access: catalog public, exact variant mapping needs
+      Deo's PRINTFUL_API_TOKEN in local .env — NEEDS TOKEN badge,
+      0/53 costs known until sync, never guessed from titles
+- [x] Sync exact-match only (name/external_id), unmatched reported;
+      manual base-cost record fallback (+$5), autoload preserves cost
+- [x] Margin/wholesale tiers recalc from buy-in, viable flag,
+      retail margin; concierge "printful cost for <product>",
+      "sync printful costs", "wholesale outlets for <product>"
+- [x] Wholesale outlets preferred: outlet + jobber channels ranked
+      first by shown probability factors, draft-only pitch,
+      exact-text approval, no invented contacts
+- [x] Google dial-in queries where wholesale purchasers listed:
+      relevance quantified w/ factors, OPEN BY HAND, result count
+      unknown until opened, never scraped/invented
+- [x] Denise rendered: 122 controls, outlets preferred, NEEDS
+      TOKEN, sync gate, record base 8.50 -> buy-in $13.50 read back,
+      retail margin $5.69, tier below-buy-in flagged, draft-only,
+      0 page errors; screenshot your_files/deoshop-printful-costs/
+- [x] Targeted + full suite zero regression (143 passed), build ok
+- [x] Merge once, one approval, only on Deo's go (Deo go 2026-12-22, merge all but mentor)
+- [ ] Live proof on Deo's machine (+ Printful token in .env, sync)
+- [ ] Reclaim dojo resources + cleanup (only at 100%)
+
+## Keystone / bulk pricing batch (2026-12-22, dojo, NOT merged)
+- [x] Printful vendor store buy-in; paid orders honored by vendor
+      fulfilment, no stock bought ahead; display keystone shown
+      (2x cost, display keystoned/below-keystone flagged)
+- [x] Profit uses item cost, not retail: store product with unknown
+      Printful cost = profit unknown + "needs cost" gate, never
+      retail counted as profit / never "free"
+- [x] Customer pays retail unless bulk in consideration; bulk =
+      Printful cost + half profit margin (margin = retail - cost),
+      same bulk unit at 12/24/50/100, pitch + inference carry it;
+      cost unknown = bulk unknown, old 50%-of-retail test price gone
+- [x] Concierge infers: "bulk price for <product>" / "profit for
+      <product>" typed+voice same handler, inference read back
+- [x] Denise rendered (data copy only): 122 controls, NEEDS TOKEN
+      before, record base $8.50 -> cost $13.50, retail $28.85,
+      margin $15.35, bulk $21.18/unit tiers read back, concierge
+      bulk command opened product + inference; screenshot
+      your_files/deoshop-keystone-bulk/denise-keystone-bulk.png;
+      product-image tunnel errors on VM only, no page JS errors
+- [x] Targeted 33 + full suite zero regression (147 passed), build ok
+- [x] Merge once, one approval, only on Deo's go (Deo go 2026-12-22, merge all but mentor)
+- [ ] Live proof on Deo's machine (+ Printful token in .env, sync)
 - [ ] Reclaim dojo resources + cleanup (only at 100%)

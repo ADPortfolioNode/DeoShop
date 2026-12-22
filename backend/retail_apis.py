@@ -295,7 +295,9 @@ def autoload(force: bool = False, fetcher=None) -> dict:
         changed = any(existing.get(f) != fresh.get(f) for f in _STORE_FIELDS)
         for f in _STORE_FIELDS:
             existing[f] = fresh[f]
-        existing["meta"] = {**(existing.get("meta") or {}), **fresh["meta"]}
+        kept = {k: v for k, v in (existing.get("meta") or {}).items()
+                if k in ("printful", "cost_known") and v}
+        existing["meta"] = {**(existing.get("meta") or {}), **fresh["meta"], **kept}
         if changed:
             updated += 1
         else:

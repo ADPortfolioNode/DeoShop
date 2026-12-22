@@ -15,6 +15,12 @@ negotiated. Profit priority.
 
 from __future__ import annotations
 
+from decimal import Decimal, ROUND_HALF_UP
+
+
+def _money(v) -> float:
+    return float(Decimal(str(v)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
+
 
 def just_below(market_max: float) -> float:
     """One step under the market ceiling: 1% under, at least $1 under."""
@@ -87,6 +93,30 @@ def gate_status(buy_in, profit_value) -> str:
     if float(buy_in) < 100:
         return "consider" if float(profit_value) > 1000 else "needs free or higher profit"
     return "review"
+
+
+def keystone_display_price(cost) -> float | None:
+    """Keystone display price = 2x item cost (Deo 2026-12-22)."""
+    if cost is None or float(cost) <= 0:
+        return None
+    return _money(Decimal(str(cost)) * 2)
+
+
+def profit_margin(retail_price, cost) -> float | None:
+    """Margin from item COST, never from retail alone: retail - cost."""
+    if retail_price is None or cost is None or float(cost) <= 0:
+        return None
+    return _money(Decimal(str(retail_price)) - Decimal(str(cost)))
+
+
+def bulk_unit_price(retail_price, cost) -> float | None:
+    """Bulk price (Deo 2026-12-22): Printful cost + half the profit
+    margin. Customer pays retail unless bulk is in consideration.
+    Unknown/non-positive margin -> None, never guessed from retail."""
+    margin = profit_margin(retail_price, cost)
+    if margin is None or margin <= 0:
+        return None
+    return _money(Decimal(str(cost)) + Decimal(str(margin)) / 2)
 
 
 def effective_price(item: dict, computed_sale_price) -> float | None:

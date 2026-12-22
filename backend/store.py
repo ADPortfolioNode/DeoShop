@@ -114,14 +114,31 @@ def enrich(item: dict, fee_rate: float) -> dict:
     out = dict(item)
     sale = pricing.sale_price(item.get("requested_price"), item.get("market_max"))
     eff = pricing.effective_price(item, sale)
-    prof = pricing.profit(eff, item.get("buy_in") or 0, fee_rate)
+    meta = item.get("meta") or {}
+    is_deo = (meta.get("source_system") == "stainlessdeoism"
+              or "stainlessdeoism" in str(item.get("source", "")).lower())
+    cost_known = bool(item.get("buy_in") and float(item["buy_in"]) > 0)
+    # Deo 2026-12-22: profit uses item cost, not retail. A store
+    # product with unknown Printful cost has UNKNOWN profit — the
+    # keystoned display/retail price is never counted as profit.
+    prof = (None if is_deo and not cost_known
+            else pricing.profit(eff, item.get("buy_in") or 0, fee_rate))
     out["sale_price"] = sale
     out["effective_price"] = eff
     out["fees"] = pricing.fees_for(eff, fee_rate) if eff is not None else None
     out["profit"] = prof
     out["roi"] = pricing.roi(prof, item.get("buy_in") or 0)
     out["roi_label"] = pricing.roi_label(item.get("buy_in") or 0)
-    out["gate"] = pricing.gate_status(item.get("buy_in") or 0, prof)
+    out["gate"] = ("needs cost" if is_deo and not cost_known
+                   else pricing.gate_status(item.get("buy_in") or 0, prof))
+    out["is_deo_product"] = is_deo
+    out["cost_known"] = cost_known if is_deo else None
+    out["profit_basis"] = (
+        "Printful item cost (base + $5 customization); customer pays "
+        "retail, bulk = cost + half profit margin" if is_deo and cost_known
+        else "unknown — Printful cost not synced/recorded; retail/display "
+             "price is not profit" if is_deo
+        else "sale price - buy-in - fees")
     return out
 
 

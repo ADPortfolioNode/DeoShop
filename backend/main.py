@@ -13,7 +13,7 @@ from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from . import audit_ledger, buyermatch, itemsearch, wholesale, deliverable, flipcart, govauctions, hustle, resale, retail_apis, salepoints, scoring, sources as source_adapters, store, trends, workflow
+from . import audit_ledger, buyermatch, itemsearch, printful, wholesale, deliverable, flipcart, govauctions, hustle, resale, retail_apis, salepoints, scoring, sources as source_adapters, store, trends, workflow
 from .repository import BuyerRepository, ConfigRepository, ItemRepository, SearchRepository
 
 items_repo = ItemRepository()
@@ -321,6 +321,51 @@ def item_wholesale(item_id: str):
     if item is None:
         raise HTTPException(404, "item not found")
     return wholesale.wholesale_workflow(item, buyers_repo.list_all())
+
+
+# --- Printful vendor costs (Deo 2026-12-21): buy-in = base + $5 ---
+@app.get("/api/printful/status")
+def printful_status():
+    return printful.status()
+
+
+@app.post("/api/printful/sync-costs")
+def printful_sync_costs():
+    try:
+        result = printful.sync_costs()
+    except Exception as exc:  # honest status, catalog untouched
+        raise HTTPException(502, f"Printful sync failed: {type(exc).__name__}: {exc}")
+    if result.get("fetched"):
+        audit_ledger.record("user", "printful_costs_synced", "printful",
+                            "printful.com", detail={"matched": result["matched"]})
+    return result
+
+
+@app.get("/api/items/{item_id}/printful-cost")
+def item_printful_cost(item_id: str):
+    item = items_repo.get(item_id)
+    if item is None:
+        raise HTTPException(404, "item not found")
+    return {**printful.cost_breakdown(item), "status": printful.status()}
+
+
+class PrintfulBaseCostIn(BaseModel):
+    base_cost: float
+
+
+@app.post("/api/items/{item_id}/printful-cost")
+def record_printful_cost(item_id: str, body: PrintfulBaseCostIn):
+    item = items_repo.get(item_id)
+    if item is None:
+        raise HTTPException(404, "item not found")
+    try:
+        breakdown = printful.record_manual_base_cost(item, body.base_cost)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    items_repo.update(item_id, {"buy_in": item["buy_in"], "meta": item["meta"]})
+    audit_ledger.record("user", "printful_cost_recorded", "item", item_id,
+                        amount=item["buy_in"], detail={"base_cost": body.base_cost})
+    return breakdown
 
 
 @app.post("/api/items/{item_id}/buyers", status_code=201)

@@ -55,6 +55,7 @@ const GATE_LABEL = {
   "needs free or higher profit": "Needs free or higher profit — don't spend on this as it stands",
   review: "Review — buy-in is $100 or more, human decides",
   "needs pricing": "Needs pricing — add a requested price or sold comps",
+  "needs cost": "Needs Printful cost — profit unknown, retail is not profit",
 };
 
 async function api(path, opts) {
@@ -246,6 +247,9 @@ function ItemDetail({ item, config, onBack, onChanged }) {
   const [buyerMatches, setBuyerMatches] = useState(null);
   const [wholesale, setWholesale] = useState(null);
   const [pitchMsg, setPitchMsg] = useState("");
+  const [printfulCost, setPrintfulCost] = useState(null);
+  const [printfulBase, setPrintfulBase] = useState("");
+  const [printfulMsg, setPrintfulMsg] = useState("");
 
   useEffect(() => {
     api(`/api/items/${item.id}/sales`).then(setSales).catch(() => setSales(null));
@@ -253,8 +257,27 @@ function ItemDetail({ item, config, onBack, onChanged }) {
     api(`/api/items/${item.id}/salepoints`).then(setSalepoints).catch(() => setSalepoints(null));
     api(`/api/items/${item.id}/buyer-matches`).then(setBuyerMatches).catch(() => setBuyerMatches(null));
     api(`/api/items/${item.id}/wholesale`).then(setWholesale).catch(() => setWholesale(null));
+    api(`/api/items/${item.id}/printful-cost`).then(setPrintfulCost).catch(() => setPrintfulCost(null));
   }, [item.id]);
 
+  const reloadCosts = async () => {
+    setWholesale(await api(`/api/items/${item.id}/wholesale`).catch(() => null));
+    setPrintfulCost(await api(`/api/items/${item.id}/printful-cost`).catch(() => null));
+  };
+  const syncPrintful = async () => {
+    setPrintfulMsg("Syncing Printful costs…");
+    try { const r = await api("/api/printful/sync-costs", { method: "POST" });
+      setPrintfulMsg(r.plain || r.badge); await reloadCosts();
+    } catch (e) { setPrintfulMsg("Printful sync failed: " + e.message); }
+  };
+  const recordPrintfulBase = async () => {
+    const base = Number(printfulBase);
+    if (!(base > 0)) { setPrintfulMsg("Type the Printful base cost from your dashboard first — buy-in adds $5."); return; }
+    try { const r = await api(`/api/items/${item.id}/printful-cost`, { method: "POST", body: JSON.stringify({ base_cost: base }) });
+      setPrintfulMsg("Recorded: base " + money(base) + " + $5 customization = buy-in " + money(r.buy_in) + ". Margins recalculated.");
+      await reloadCosts();
+    } catch (e) { setPrintfulMsg("Could not record cost: " + e.message); }
+  };
   const findBuyers = async () => {
     setFinding("Recording…");
     try {
@@ -448,15 +471,33 @@ function ItemDetail({ item, config, onBack, onChanged }) {
         <ol className="sales">{wholesale.steps.map((st)=>(<li key={st.step}>{st.done?"☑":"☐"} <b>Step {st.step}: {st.title}</b> — {st.detail} <span className="muted">Gate: {st.gate}</span></li>))}</ol>
         <h4>Wholesale pack readiness</h4>
         <ul className="sales">{wholesale.profile.readiness.map((r)=>(<li key={r.key}>{r.ok?"☑":"☐"} {r.label}</li>))}</ul>
-        <h4>Price tiers (test wholesale = 50% retail; your margin only when real cost recorded)</h4>
-        <ul className="sales">{wholesale.profile.tiers.map((t)=>(<li key={t.moq}><b>{t.moq}+ units</b> — {money(t.unit_price)}/unit · order {money(t.order_value)} · retailer margin {t.retailer_margin_pct ?? "—"}% · your margin {t.deo_margin===null?"unknown — set real cost":money(t.deo_margin)}</li>))}</ul>
-        <h4>High-probability wholesale / franchise channels</h4>
+        <h4>Printful vendor cost — your buy-in</h4>
+        {printfulCost ? (<div>
+          <p><b>{printfulCost.badge}</b> · {printfulCost.status.counts.cost_known}/{printfulCost.status.counts.deo_products} of your products have a cost · customization +$5</p>
+          {printfulCost.cost_known
+            ? <p>Base {money(printfulCost.base_cost_low)}{printfulCost.base_cost_high!==printfulCost.base_cost_low ? "–"+money(printfulCost.base_cost_high) : ""} + $5 customization = <b>buy-in {money(printfulCost.buy_in)}</b>{wholesale.profile.retail_margin!==null && <> · retail margin {money(wholesale.profile.retail_margin)}</>}</p>
+            : <p className="muted">{printfulCost.status.plain}</p>}
+          <button className="btn" onClick={syncPrintful}>Sync Printful costs</button>{" "}
+          <label>Printful base cost $ <input aria-label="Printful base cost" inputMode="decimal" value={printfulBase} onChange={(e)=>setPrintfulBase(e.target.value)} placeholder="e.g. 8.50" /></label>{" "}
+          <button className="btn" onClick={recordPrintfulBase}>Record base + $5</button>
+          {printfulMsg && <p className="concierge" aria-live="polite">{printfulMsg}</p>}
+        </div>) : <p className="muted">Checking Printful cost…</p>}
+        <p><b>{wholesale.profile.vendor_fulfilment}.</b> {wholesale.profile.pricing_rule}.</p>
+        <p>Customer pays retail <b>{money(wholesale.profile.customer_price)}</b>
+          {wholesale.profile.cost_known
+            ? <> · Printful cost <b>{money(wholesale.profile.unit_cost)}</b> · profit margin <b>{money(wholesale.profile.profit_margin)}</b> · bulk <b>{money(wholesale.profile.bulk_unit_price)}/unit</b> (cost + half margin; your bulk profit {money(wholesale.profile.bulk_profit)}/unit) · keystone display {money(wholesale.profile.keystone_display_price)}{wholesale.profile.display_keystoned ? " ✓ display keystoned" : " — display below keystone"}</>
+            : <> · bulk price and profit <b>unknown</b> until Printful cost is synced/recorded — never guessed from retail</>}</p>
+        <h4>Bulk tiers (bulk = Printful cost + half profit margin)</h4>
+        <ul className="sales">{wholesale.profile.tiers.map((t)=>(<li key={t.moq}><b>{t.moq}+ units</b> — {money(t.unit_price)}/unit · order {money(t.order_value)} · retailer margin {t.retailer_margin_pct ?? "—"}% · your margin {t.deo_margin===null?"unknown — sync/record Printful cost, not guessed from retail":money(t.deo_margin)+" ("+t.deo_margin_pct+"%)"+(t.viable?" ✓":" ✗ below buy-in")}</li>))}</ul>
+        <h4>High-probability customers — wholesale outlets preferred</h4>
         <div className="cards">{wholesale.channels.map((c)=>(
           <div className="buyer-card" key={c.key}><div className="card-top"><b>{c.label}</b><span className="card-sub">{c.band} · {c.probability_pct}% · {c.badge}</span></div>
           <p className="card-sub">{c.why}</p>
           <p className="card-sub">{c.factors.map((f)=>f.factor+" "+(f.points>=0?"+":"")+f.points).join(" · ")}</p>
           <a className="btn" href={c.url} target="_blank" rel="noreferrer">Search wholesale buyers ↗</a></div>))}
         </div>
+        <h4>Google dial-in — where wholesale purchasers are listed (open by hand)</h4>
+        <ul className="sales">{(wholesale.google_dial_in||[]).map((d)=>(<li key={d.lane}><b>{d.relevance_pct}% relevant · {d.lane}</b> — “{d.query}” · {d.why} · {d.badge} · count unknown until opened <a href={d.url} target="_blank" rel="noreferrer">Open Google ↗</a></li>))}</ul>
         <h4>Metadata searches</h4>
         <ul className="sales">{wholesale.queries.map((q)=>(<li key={q.kind}><b>{q.query}</b> — {q.why}</li>))}</ul>
         {wholesale.buyers_on_file.length>0 && (<div><h4>Wholesale/franchise buyers on file</h4>
@@ -1572,6 +1613,8 @@ function WorkflowHome({ dash, error, onOpen, onAdd, onLoaded }) {
       case "find-buyers": await findBuyers(); say("Selected added to flip cart, Step 3 buyers open."); break;
       case "buyer-match": { const it = items.find((i) => i.id === c.id); if (it) onOpen(it); say("Searching buyers for " + c.title + " from its metadata — who's looking, wholesale, marketplace."); } break;
       case "chat": say(c.reply); break;
+      case "sync-printful": try { const r = await api("/api/printful/sync-costs", { method: "POST" }); say(r.plain || r.badge); } catch (e) { say("Printful sync failed: " + e.message); } break;
+      case "printful-cost": { const it = items.find((i) => i.id === c.id); if (it) onOpen(it); say("Printful cost for " + c.title + " — customer pays retail; bulk is Printful cost + half the profit margin, and profit uses item cost, not retail. Paid orders are honored by Printful vendor fulfilment. Unknown cost stays unknown until token sync or base recorded."); } break;
       case "wholesale-match": { const it = items.find((i) => i.id === c.id); if (it) onOpen(it); say("Wholesale & franchise workflow for " + c.title + " — high-probability channels, price tiers, pitch draft. Nothing sent."); } break;
       case "add-selected": setStep(3); say(await addSelected() ? "Added — see flip cart below." : "See cart message below."); break;
       case "select-all": setSelected(cat.shown.map((i) => i.id)); setStep(2);
