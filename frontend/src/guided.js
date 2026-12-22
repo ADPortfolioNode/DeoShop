@@ -60,3 +60,15 @@ export function backAction({ step = 1 } = {}) {
     ? { action: "step", step: step - 1, label: `← Back to Step ${step - 1}`, disabled: false }
     : { action: "step", step: 1, label: "← Back", disabled: true };
 }
+
+// Concierge task timeline (Deo 2026-12-22): every command lights
+// heard -> understood -> worked -> next, rendered in the page.
+export const TIMELINE_NODES = ["heard", "understood", "worked", "next"];
+export function timelineTask(text, action, reply, step) {
+  return {
+    text: String(text || ""), action: action || "unknown",
+    reply: reply || "", step,
+    nodes: TIMELINE_NODES.map((n) => ({ node: n, lit: true })),
+    plain: `Heard "${text}" -> understood ${action} -> worked -> next: step ${step}`,
+  };
+}

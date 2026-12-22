@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { SORTS, applyCatalog, facets, sourceOf } from "./catalog.js";
 import { CONCIERGE_HELP, parseCommand } from "./concierge.js";
-import { GUIDE_STEPS, backAction, nextAction, workflowProgress } from "./guided.js";
+import { GUIDE_STEPS, TIMELINE_NODES, backAction, nextAction, timelineTask, workflowProgress } from "./guided.js";
 
 /* Sin City shell, COLOR products (Deo 2026-12-18): the website is
    black-and-white; each product pops in full color. With no photo yet,
@@ -272,9 +272,9 @@ function ItemDetail({ item, config, onBack, onChanged }) {
   };
   const recordPrintfulBase = async () => {
     const base = Number(printfulBase);
-    if (!(base > 0)) { setPrintfulMsg("Type the Printful base cost from your dashboard first — buy-in adds $5."); return; }
+    if (!(base > 0)) { setPrintfulMsg("Type the Printful.com price from your dashboard first — that price is the cost."); return; }
     try { const r = await api(`/api/items/${item.id}/printful-cost`, { method: "POST", body: JSON.stringify({ base_cost: base }) });
-      setPrintfulMsg("Recorded: base " + money(base) + " + $5 customization = buy-in " + money(r.buy_in) + ". Margins recalculated.");
+      setPrintfulMsg("Recorded: cost = Printful.com price " + money(r.buy_in) + "; wholesale = cost + $5 negotiation room = " + money(r.buy_in + 5) + ". Margins recalculated.");
       await reloadCosts();
     } catch (e) { setPrintfulMsg("Could not record cost: " + e.message); }
   };
@@ -471,23 +471,23 @@ function ItemDetail({ item, config, onBack, onChanged }) {
         <ol className="sales">{wholesale.steps.map((st)=>(<li key={st.step}>{st.done?"☑":"☐"} <b>Step {st.step}: {st.title}</b> — {st.detail} <span className="muted">Gate: {st.gate}</span></li>))}</ol>
         <h4>Wholesale pack readiness</h4>
         <ul className="sales">{wholesale.profile.readiness.map((r)=>(<li key={r.key}>{r.ok?"☑":"☐"} {r.label}</li>))}</ul>
-        <h4>Printful vendor cost — your buy-in</h4>
+        <h4>Printful vendor cost — cost is the Printful.com price</h4>
         {printfulCost ? (<div>
-          <p><b>{printfulCost.badge}</b> · {printfulCost.status.counts.cost_known}/{printfulCost.status.counts.deo_products} of your products have a cost · customization +$5</p>
+          <p><b>{printfulCost.badge}</b> · {printfulCost.status.counts.cost_known}/{printfulCost.status.counts.deo_products} of your products have a cost · wholesale = cost + $5 negotiation room</p>
           {printfulCost.cost_known
-            ? <p>Base {money(printfulCost.base_cost_low)}{printfulCost.base_cost_high!==printfulCost.base_cost_low ? "–"+money(printfulCost.base_cost_high) : ""} + $5 customization = <b>buy-in {money(printfulCost.buy_in)}</b>{wholesale.profile.retail_margin!==null && <> · retail margin {money(wholesale.profile.retail_margin)}</>}</p>
+            ? <p>Printful.com price {money(printfulCost.base_cost_low)}{printfulCost.base_cost_high!==printfulCost.base_cost_low ? "–"+money(printfulCost.base_cost_high) : ""} = <b>cost {money(printfulCost.buy_in)}</b> · wholesale <b>{money(printfulCost.buy_in + 5)}</b> (cost + $5 negotiation room){wholesale.profile.retail_margin!==null && <> · retail margin {money(wholesale.profile.retail_margin)}</>}</p>
             : <p className="muted">{printfulCost.status.plain}</p>}
           <button className="btn" onClick={syncPrintful}>Sync Printful costs</button>{" "}
-          <label>Printful base cost $ <input aria-label="Printful base cost" inputMode="decimal" value={printfulBase} onChange={(e)=>setPrintfulBase(e.target.value)} placeholder="e.g. 8.50" /></label>{" "}
-          <button className="btn" onClick={recordPrintfulBase}>Record base + $5</button>
+          <label>Printful.com price $ <input aria-label="Printful.com price" inputMode="decimal" value={printfulBase} onChange={(e)=>setPrintfulBase(e.target.value)} placeholder="e.g. 8.50" /></label>{" "}
+          <button className="btn" onClick={recordPrintfulBase}>Record Printful price as cost</button>
           {printfulMsg && <p className="concierge" aria-live="polite">{printfulMsg}</p>}
         </div>) : <p className="muted">Checking Printful cost…</p>}
         <p><b>{wholesale.profile.vendor_fulfilment}.</b> {wholesale.profile.pricing_rule}.</p>
         <p>Customer pays retail <b>{money(wholesale.profile.customer_price)}</b>
           {wholesale.profile.cost_known
-            ? <> · Printful cost <b>{money(wholesale.profile.unit_cost)}</b> · profit margin <b>{money(wholesale.profile.profit_margin)}</b> · bulk <b>{money(wholesale.profile.bulk_unit_price)}/unit</b> (cost + half margin; your bulk profit {money(wholesale.profile.bulk_profit)}/unit) · keystone display {money(wholesale.profile.keystone_display_price)}{wholesale.profile.display_keystoned ? " ✓ display keystoned" : " — display below keystone"}</>
-            : <> · bulk price and profit <b>unknown</b> until Printful cost is synced/recorded — never guessed from retail</>}</p>
-        <h4>Bulk tiers (bulk = Printful cost + half profit margin)</h4>
+            ? <> · Printful cost <b>{money(wholesale.profile.unit_cost)}</b> · profit margin <b>{money(wholesale.profile.profit_margin)}</b> · wholesale <b>{money(wholesale.profile.bulk_unit_price)}/unit</b> (cost + $5 negotiation room — negotiate from there, never break the cost floor; your wholesale profit {money(wholesale.profile.bulk_profit)}/unit) · keystone display {money(wholesale.profile.keystone_display_price)}{wholesale.profile.display_keystoned ? " ✓ display keystoned" : " — display below keystone"}</>
+            : <> · wholesale price and profit <b>unknown</b> until Printful cost is synced/recorded — never guessed from retail</>}</p>
+        <h4>Wholesale tiers (wholesale = cost + $5 negotiation room — negotiate from there, never below cost)</h4>
         <ul className="sales">{wholesale.profile.tiers.map((t)=>(<li key={t.moq}><b>{t.moq}+ units</b> — {money(t.unit_price)}/unit · order {money(t.order_value)} · retailer margin {t.retailer_margin_pct ?? "—"}% · your margin {t.deo_margin===null?"unknown — sync/record Printful cost, not guessed from retail":money(t.deo_margin)+" ("+t.deo_margin_pct+"%)"+(t.viable?" ✓":" ✗ below buy-in")}</li>))}</ul>
         <h4>High-probability customers — wholesale outlets preferred</h4>
         <div className="cards">{wholesale.channels.map((c)=>(
@@ -1542,6 +1542,7 @@ function WorkflowHome({ dash, error, onOpen, onAdd, onLoaded }) {
   // Simple view default (Deo 2026-12-21): big buttons + progress bar
   // first; secondary find tools hide behind "More tools" until tapped.
   const [showMore, setShowMore] = useState(false);
+  const [tasks, setTasks] = useState([]); // concierge task timeline
   const toggleSel = (id) => setSelected((cur) =>
     cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]);
   const cat = useCatalog(dash ? dash.items : []);
@@ -1600,7 +1601,8 @@ function WorkflowHome({ dash, error, onOpen, onAdd, onLoaded }) {
     const items = dash ? dash.items : [];
     const sources = cat.facets.sources.map((s) => s.name);
     const c = parseCommand(text, items, sources);
-    const say = (m) => setCmdMsg(m);
+    let lastMsg = "";
+    const say = (m) => { lastMsg = m; setCmdMsg(m); };
     switch (c.action) {
       case "help": say(CONCIERGE_HELP); break;
       case "next": { const n = await goNext(); say(n.disabled ? n.label + "." : "Next: " + n.label); } break;
@@ -1614,7 +1616,7 @@ function WorkflowHome({ dash, error, onOpen, onAdd, onLoaded }) {
       case "buyer-match": { const it = items.find((i) => i.id === c.id); if (it) onOpen(it); say("Searching buyers for " + c.title + " from its metadata — who's looking, wholesale, marketplace."); } break;
       case "chat": say(c.reply); break;
       case "sync-printful": try { const r = await api("/api/printful/sync-costs", { method: "POST" }); say(r.plain || r.badge); } catch (e) { say("Printful sync failed: " + e.message); } break;
-      case "printful-cost": { const it = items.find((i) => i.id === c.id); if (it) onOpen(it); say("Printful cost for " + c.title + " — customer pays retail; bulk is Printful cost + half the profit margin, and profit uses item cost, not retail. Paid orders are honored by Printful vendor fulfilment. Unknown cost stays unknown until token sync or base recorded."); } break;
+      case "printful-cost": { const it = items.find((i) => i.id === c.id); if (it) onOpen(it); say("Printful cost for " + c.title + " — cost is the Printful.com price, sale price is keystoned, wholesale is cost + $5 negotiation room, and profit is retail minus cost. Paid orders are honored by Printful vendor fulfilment. Unknown cost stays unknown until token sync or Printful price recorded."); } break;
       case "wholesale-match": { const it = items.find((i) => i.id === c.id); if (it) onOpen(it); say("Wholesale & franchise workflow for " + c.title + " — high-probability channels, price tiers, pitch draft. Nothing sent."); } break;
       case "add-selected": setStep(3); say(await addSelected() ? "Added — see flip cart below." : "See cart message below."); break;
       case "select-all": setSelected(cat.shown.map((i) => i.id)); setStep(2);
@@ -1637,6 +1639,8 @@ function WorkflowHome({ dash, error, onOpen, onAdd, onLoaded }) {
       case "open": { const it = items.find((i) => i.id === c.id); if (it) onOpen(it); say("Opened " + c.title + "."); } break;
       default: say("Didn't catch that. " + CONCIERGE_HELP);
     }
+    // Timeline: heard -> understood -> worked -> next, lit per task.
+    setTasks((cur) => [timelineTask(text, c.action, lastMsg, step), ...cur].slice(0, 6));
   };
   const voice = () => {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -1663,7 +1667,8 @@ function WorkflowHome({ dash, error, onOpen, onAdd, onLoaded }) {
   );
   return (
     <div>
-      <h2>Flip workflow</h2>
+      <h2>Flip workflow — one workflow, one active step</h2>
+      <p className="muted">Only the active step is open; inactive steps stay minimized below. Tap a minimized step to open it.</p>
       {(() => {
         const prog = workflowProgress({ step, itemCount: dash.items.length,
                                         selectedCount: selected.length });
@@ -1720,6 +1725,20 @@ function WorkflowHome({ dash, error, onOpen, onAdd, onLoaded }) {
           <button className="btn" onClick={voice} aria-label="Voice command">🎤 Voice</button>
         </div>
         {cmdMsg && <p className="concierge" aria-live="polite">{cmdMsg}</p>}
+        {tasks.length > 0 && (
+          <ol className="concierge-timeline" aria-label="Concierge task timeline">
+            {tasks.map((t, i) => (
+              <li key={i} className="timeline-task">
+                <span className="timeline-nodes">
+                  {t.nodes.map((n) => (
+                    <span key={n.node} className={"timeline-node" + (n.lit ? " lit" : "")}>{n.node}</span>
+                  ))}
+                </span>
+                <span>“{t.text}” → {t.action} — {t.reply}</span>
+              </li>
+            ))}
+          </ol>
+        )}
       </section>
       <div className="stat-grid">
         <div className="stat"><b>{c.items}</b><span>Products</span></div>
@@ -1727,7 +1746,7 @@ function WorkflowHome({ dash, error, onOpen, onAdd, onLoaded }) {
         <div className="stat"><b>{money(t.likely_profit)}</b><span>Likely profit</span></div>
         <div className="stat"><b>{money(t.buy_in_total)}</b><span>Money in</span></div>
       </div>
-      <section className="workflow-search" aria-label="Step 1 find items">
+      <section className={"workflow-search step-page " + (step === 1 ? "step-active" : "step-minimized")} aria-label="Step 1 find items">
         {head(1, "Find items", "autoload menu: Google, your store, free sources")}
         {step === 1 && (<div>
           <ItemSourceSearch onOpen={onOpen} items={dash.items} />
@@ -1754,7 +1773,7 @@ function WorkflowHome({ dash, error, onOpen, onAdd, onLoaded }) {
           </div>)}
         </div>)}
       </section>
-      <section className="workflow-search" aria-label="Step 2 select items">
+      <section className={"workflow-search step-page " + (step === 2 ? "step-active" : "step-minimized")} aria-label="Step 2 select items">
         {head(2, "Select items", selected.length + " selected — tick what you want to flip")}
         {step === 2 && (<div>
           <CatalogBar cat={cat} total={dash.items.length} />
@@ -1787,7 +1806,7 @@ function WorkflowHome({ dash, error, onOpen, onAdd, onLoaded }) {
           <button className="btn" onClick={() => setStep(1)}>← Back to Step 1: Find items</button>
         </div>)}
       </section>
-      <section className="workflow-search" aria-label="Step 3 find buyers">
+      <section className={"workflow-search step-page " + (step === 3 ? "step-active" : "step-minimized")} aria-label="Step 3 find buyers">
         {head(3, "Find buyers", "for your selected items — retail, wholesale, bulk, merchants")}
         {step === 3 && (<div>
           <p className="concierge">{selected.length} selected item{selected.length === 1 ? "" : "s"} carried through: {dash.items.filter((i) => selected.includes(i.id)).map((i) => i.title).join(", ") || "none yet — go back to Step 2 and tick items"}</p>

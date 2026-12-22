@@ -323,7 +323,7 @@ def item_wholesale(item_id: str):
     return wholesale.wholesale_workflow(item, buyers_repo.list_all())
 
 
-# --- Printful vendor costs (Deo 2026-12-21): buy-in = base + $5 ---
+# --- Printful vendor costs: cost = Printful.com price; wholesale = cost + $5 negotiation room ---
 @app.get("/api/printful/status")
 def printful_status():
     return printful.status()

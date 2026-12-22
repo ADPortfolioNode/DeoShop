@@ -1,7 +1,7 @@
 """Printful vendor costs for Deo's products (Deo 2026-12-21).
 
 "My vendor for my products in shop is printful.com. Find the costs
-for my items. That's my buy in per item. Add $5 for customizations."
+for my items. That's my buy in per item. Correction 2026-12-22: cost is the Printful.com price; wholesale = cost + $5 negotiation room."
 
 Honest access model, verified against Printful API docs 2026-12-21:
 - Catalog API is public/unauthenticated (30 req/min): blank variant
@@ -13,12 +13,13 @@ Honest access model, verified against Printful API docs 2026-12-21:
   and needs his private API token (Developer Portal) in local .env
   as PRINTFUL_API_TOKEN (plus PRINTFUL_STORE_ID for account tokens).
   Token never enters the repo, chat, or logs.
-- Buy-in per item = Printful base variant cost + $5.00 customization
-  (Deo's rule). Variant costs can differ by size: buy-in recorded is
-  the HIGHEST variant + $5 (conservative margin), low/high shown.
+- Cost per item = Printful.com price (base variant cost). Variant
+  costs can differ by size: cost recorded is the HIGHEST variant
+  (conservative margin), low/high shown. Wholesale = cost + $5
+  negotiation room; StainlessDeoism sale price is keystoned.
 - No token = NEEDS TOKEN badge, costs stay unknown, margin never
-  guessed. Manual fallback: Deo records the Printful base cost he
-  sees in his dashboard; buy-in = base + $5, labelled manual.
+  guessed. Manual fallback: Deo records the Printful price he
+  sees in his dashboard; cost = that Printful.com price, labelled manual.
 """
 from __future__ import annotations
 
@@ -32,7 +33,8 @@ from datetime import datetime, timezone
 from . import store
 
 API_BASE = "https://api.printful.com"
-CUSTOMIZATION_FEE = 5.00
+CUSTOMIZATION_FEE = 0.00  # correction 2026-12-22: cost = Printful.com price; $5 is wholesale negotiation room, not cost
+NEGOTIATION_ROOM = 5.00
 USER_AGENT = "DeoShop/1.0 (+Printful vendor cost sync)"
 TIMEOUT = 20
 
@@ -75,9 +77,11 @@ def cost_breakdown(item):
         "source": pf.get("source") if known else None,  # api | manual | recorded
         "base_cost_low": base_low,
         "base_cost_high": base_high,
-        "customization_fee": fee,
-        "buy_in_low": round(base_low + fee, 2) if base_low is not None else None,
-        "buy_in_high": round(base_high + fee, 2) if base_high is not None else None,
+        "customization_fee": 0,
+        "negotiation_room": NEGOTIATION_ROOM,
+        "wholesale_price": round(buy_in + NEGOTIATION_ROOM, 2) if known else None,
+        "buy_in_low": round(base_low, 2) if base_low is not None else None,
+        "buy_in_high": round(base_high, 2) if base_high is not None else None,
         "buy_in": buy_in if known else None,
         "variant_count": pf.get("variant_count"),
         "sync_product_id": pf.get("sync_product_id"),
@@ -85,11 +89,11 @@ def cost_breakdown(item):
         "badge": ("PRINTFUL COST SYNCED" if pf.get("source") == "api" and known
                   else "PRINTFUL COST RECORDED BY HAND" if known
                   else "NEEDS TOKEN — cost unknown, not guessed"),
-        "note": ("Buy-in = Printful base variant cost + $5 customization; "
-                 "recorded buy-in uses the highest-cost variant so margin "
+        "note": ("Cost = Printful.com price; wholesale = cost + $5 negotiation room; "
+                 "recorded cost uses the highest-price variant so margin "
                  "is never overstated." if known else
                  "Exact variant cost needs Deo's Printful token sync or a "
-                 "base cost recorded by hand from his Printful dashboard. "
+                 "Printful price recorded by hand from his dashboard. "
                  "Title alone never guesses the blank."),
     }
 
@@ -104,18 +108,18 @@ def status(items=None, env=None):
         "badge": "READY TO SYNC" if has_token else "NEEDS TOKEN",
         "token_configured": has_token,
         "store_id_configured": bool(_store_id(env)),
-        "customization_fee": CUSTOMIZATION_FEE,
+        "customization_fee": 0, "negotiation_room": NEGOTIATION_ROOM,
         "counts": {"deo_products": len(deo), "cost_known": len(known),
                    "cost_unknown": len(deo) - len(known)},
         "plain": ("Printful token is set — tap Sync Printful costs and each "
-                  "matched product gets buy-in = base variant cost + $5."
+                  "matched product gets cost = Printful.com price; wholesale = cost + $5."
                   if has_token else
                   "No Printful token yet, so exact costs stay unknown — "
                   "never guessed from titles. Create a private token in "
                   "Printful Developer Portal, put PRINTFUL_API_TOKEN in "
                   "DeoShop's local .env (never in chat/repo), restart, "
                   "then Sync Printful costs. Or record a product's "
-                  "Printful base cost by hand below; buy-in adds $5."),
+                  "Printful price by hand below; that is the cost."),
         "endpoints": {
             "catalog_public": f"{API_BASE}/products (blank variant price = base cost)",
             "store_sync_products": f"{API_BASE}/store/products (needs token: variant mapping)",
@@ -198,7 +202,7 @@ def sync_costs(items=None, env=None, fetcher=None, save=True):
                                         else "no catalog variant cost returned"})
             continue
         base_low, base_high = min(costs), max(costs)
-        item["buy_in"] = round(base_high + CUSTOMIZATION_FEE, 2)
+        item["buy_in"] = round(base_high, 2)  # cost = Printful.com price (highest variant)
         meta = item.setdefault("meta", {})
         meta["cost_known"] = True
         meta["printful"] = {
@@ -206,7 +210,7 @@ def sync_costs(items=None, env=None, fetcher=None, save=True):
             "variant_count": len(costs),
             "base_cost_low": round(base_low, 2),
             "base_cost_high": round(base_high, 2),
-            "customization_fee": CUSTOMIZATION_FEE, "synced_at": now,
+            "customization_fee": 0, "negotiation_room": NEGOTIATION_ROOM, "synced_at": now,
         }
         matched += 1
     if save:
@@ -216,23 +220,23 @@ def sync_costs(items=None, env=None, fetcher=None, save=True):
             "unmatched_printful": unmatched,
             "unmatched_items": len(deo) - known,
             "plain": (f"Printful costs synced for {matched} product(s): "
-                      f"buy-in = base variant cost + $5 customization. "
+                      f"cost = Printful.com price; wholesale = cost + $5 negotiation room. "
                       f"{len(deo) - known} product(s) still cost-unknown "
                       f"— listed, never guessed.")}
 
 
 def record_manual_base_cost(item, base_cost):
-    """Deo records base cost from his Printful dashboard; +$5 rule."""
+    """Deo records the Printful.com price; that price is the cost."""
     base = _num(base_cost)
     if base is None or base <= 0:
         raise ValueError("Printful base cost must be above $0")
-    item["buy_in"] = round(base + CUSTOMIZATION_FEE, 2)
+    item["buy_in"] = round(base, 2)  # cost = Printful.com price
     meta = item.setdefault("meta", {})
     meta["cost_known"] = True
     meta["printful"] = {
         "source": "manual", "variant_count": 1,
         "base_cost_low": round(base, 2), "base_cost_high": round(base, 2),
-        "customization_fee": CUSTOMIZATION_FEE,
+        "customization_fee": 0, "negotiation_room": NEGOTIATION_ROOM,
         "synced_at": datetime.now(timezone.utc).isoformat(),
     }
     return cost_breakdown(item)

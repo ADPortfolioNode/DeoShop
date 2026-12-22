@@ -122,6 +122,7 @@ def enrich(item: dict, fee_rate: float) -> dict:
     # product with unknown Printful cost has UNKNOWN profit — the
     # keystoned display/retail price is never counted as profit.
     prof = (None if is_deo and not cost_known
+            else pricing.profit_margin(eff, item.get("buy_in")) if is_deo
             else pricing.profit(eff, item.get("buy_in") or 0, fee_rate))
     out["sale_price"] = sale
     out["effective_price"] = eff
@@ -134,8 +135,8 @@ def enrich(item: dict, fee_rate: float) -> dict:
     out["is_deo_product"] = is_deo
     out["cost_known"] = cost_known if is_deo else None
     out["profit_basis"] = (
-        "Printful item cost (base + $5 customization); customer pays "
-        "retail, bulk = cost + half profit margin" if is_deo and cost_known
+        "cost = Printful.com price; sale price keystoned; profit = "
+        "retail - cost; wholesale = cost + $5 negotiation room" if is_deo and cost_known
         else "unknown — Printful cost not synced/recorded; retail/display "
              "price is not profit" if is_deo
         else "sale price - buy-in - fees")

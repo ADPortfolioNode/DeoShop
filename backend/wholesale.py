@@ -60,8 +60,9 @@ def product_profile(item):
     # orders are honored by vendor fulfilment (no stock bought ahead),
     # display price already keystoned. Profit uses item COST, not
     # retail. Customer pays retail unless bulk is in consideration,
-    # then bulk = Printful cost + half the profit margin
-    # (margin = retail - cost). Cost unknown -> bulk/profit unknown,
+    # then wholesale = cost + $5 negotiation room (correction
+    # 2026-12-22, supersedes half-margin). Profit = retail - cost.
+    # Cost unknown -> wholesale/profit unknown,
     # never a % of retail.
     margin_total = pricing.profit_margin(retail, cost if cost_known else None)
     bulk = pricing.bulk_unit_price(retail, cost if cost_known else None)
@@ -82,7 +83,7 @@ def product_profile(item):
         ("photos", bool(item.get("photos")), "product photos on file"),
         ("description", bool(item.get("description")), "description / line-sheet copy"),
         ("retail_price", retail is not None, "retail price recorded"),
-        ("real_cost", cost_known, "Printful buy-in recorded (base variant cost + $5 customization; sync token or record base by hand)"),
+        ("real_cost", cost_known, "Printful.com price recorded as cost (sync token or record by hand); wholesale = cost + $5 negotiation room"),
         ("category_tags", bool(item.get("category") or item.get("tags")), "category/tags for buyer metadata"),
         ("variants", bool(meta.get("size") or meta.get("color") or len(item.get("photos") or []) > 1),
          "size/color variants evidenced"),
@@ -97,18 +98,25 @@ def product_profile(item):
             "unit_cost": cost if cost_known else None,
             "customer_price": retail,
             "bulk_unit_price": bulk,
+            "wholesale_unit_price": bulk,
+            "negotiation_room": 5.00 if bulk else None,
+            "cost_floor": cost if cost_known else None,
+            "negotiation": ("negotiate from cost + $5; never break the "
+                            "cost floor" if bulk else None),
             "test_wholesale_price": bulk,  # compat alias, now cost-based
             "profit_margin": margin_total,
             "bulk_profit": (round(bulk - cost, 2) if bulk and cost_known else None),
+            "wholesale_profit": (round(bulk - cost, 2) if bulk and cost_known else None),
             "keystone_display_price": keystone,
             "display_keystoned": (retail >= keystone if retail and keystone else None),
             "vendor": "Printful",
             "vendor_fulfilment": ("Printful vendor fulfilment: paid orders "
                                   "honored, no stock bought ahead"),
-            "pricing_rule": ("Customer pays retail (keystoned display price) "
-                             "unless bulk is in consideration; bulk = Printful "
-                             "cost + half profit margin; profit uses item cost, "
-                             "not retail"),
+            "pricing_rule": ("Cost is the Printful.com price; "
+                             "StainlessDeoism sale price is keystoned; "
+                             "wholesale = cost + $5 negotiation room — "
+                             "negotiate from there, never break the cost floor; "
+                             "profit = retail - cost"),
             "tiers": tiers,
             "printful_cost": printful.cost_breakdown(item),
             "retail_margin": (round(retail - cost, 2) if retail and cost_known else None),
@@ -237,7 +245,7 @@ def wholesale_buyers_on_file(item, profile, buyers):
         if top is not None and test is not None:
             pts = 25 if top >= test else 5
             score += pts
-            factors.append({"factor": f"top price ${top:g} vs bulk price ${test:g} (cost + half margin)", "points": pts})
+            factors.append({"factor": f"top price ${top:g} vs wholesale price ${test:g} (cost + $5 negotiation room)", "points": pts})
         else:
             factors.append({"factor": "top price unknown — not guessed", "points": 0})
         if b.get("location"):
@@ -293,12 +301,12 @@ def google_dial_in(item, profile):
 
 def pitch_draft(item, profile):
     price = (f"${profile['bulk_unit_price']:g}" if profile["bulk_unit_price"]
-             else "[bulk price after Printful cost is known]")
+             else "[wholesale price after Printful cost is known]")
     retail = (f"${profile['retail_price']:g}" if profile["retail_price"] else "[retail price]")
     return (
         f"Hi [buyer name] — I make “{item.get('title')}” "
         f"({effective_category(item) or 'retail product'}), retailing at {retail}. "
-        f"Bulk price {price}/unit at 12+ units (same bulk rule at 24/50/100); "
+        f"Wholesale price {price}/unit at 12+ units (cost + $5 negotiation room; same at 24/50/100); "
         f"single customer orders pay retail. Paid orders fulfilled by our vendor. "
         f"Sizes/colors: [confirm variants]. Lead time: [confirm]. "
         f"Happy to send a sample / line sheet. Open to a small first order?\n"
@@ -317,10 +325,10 @@ def wholesale_workflow(item, buyers):
         {"step": 1, "title": "Wholesale pack", "gate": "photos, description, retail price, real cost, variants, UPC, case pack/lead time recorded",
          "done": profile["readiness_pct"] == 100,
          "detail": f"Pack {profile['readiness_pct']}% ready — unchecked items below are the blockers."},
-        {"step": 2, "title": "Price tiers", "gate": "customer pays retail; bulk = Printful cost + half profit margin",
+        {"step": 2, "title": "Price tiers", "gate": "customer pays keystoned retail; wholesale = cost + $5 negotiation room",
          "done": profile["bulk_unit_price"] is not None and profile["cost_known"],
          "detail": "Bulk/profit unknown until Printful cost synced/recorded — never a % of retail." if not profile["cost_known"]
-                   else f"Retail ${profile['retail_price']:g}; Printful cost ${profile['unit_cost']:g}; margin ${profile['profit_margin']:g}; bulk ${profile['bulk_unit_price']:g}/unit at 12/24/50/100."},
+                   else f"Retail ${profile['retail_price']:g}; Printful cost ${profile['unit_cost']:g} (floor — never break it); profit ${profile['profit_margin']:g}; wholesale ${profile['bulk_unit_price']:g}/unit at 12/24/50/100 — negotiate from there."},
         {"step": 3, "title": "High-probability targets", "gate": "channels ranked by shown fit factors; buyers on file first",
          "done": bool(channels), "detail": f"{len(channels)} channels ranked, {len(on_file)} wholesale/franchise buyer(s) on file."},
         {"step": 4, "title": "Pitch draft", "gate": "draft only — exact-text approval before any send",
@@ -336,9 +344,9 @@ def wholesale_workflow(item, buyers):
         f"{'your product' if profile['is_deo_product'] else 'not marked your product'}, "
         f"pack {profile['readiness_pct']}% ready, "
         f"customer pays retail {('$' + format(profile['retail_price'], 'g')) if profile['retail_price'] else 'unknown'}, "
-        f"bulk {('$' + format(profile['bulk_unit_price'], 'g') + '/unit = Printful cost + half of $' + format(profile['profit_margin'], 'g') + ' margin') if profile['bulk_unit_price'] else 'unknown until Printful cost known — not guessed from retail'}, "
+        f"wholesale {('$' + format(profile['bulk_unit_price'], 'g') + '/unit = cost + $5 negotiation room — negotiate from there, never break the cost floor') if profile['bulk_unit_price'] else 'unknown until Printful cost known — not guessed from retail'}, "
         f"paid orders honored by Printful vendor fulfilment, "
-        f"Printful buy-in {('$' + format(profile['unit_cost'], 'g') + ' (base + $5 customization)') if profile['cost_known'] else 'UNKNOWN — needs token sync or base cost by hand, margin not guessed'}. "
+        f"Printful cost {('$' + format(profile['unit_cost'], 'g') + ' (Printful.com price)') if profile['cost_known'] else 'UNKNOWN — needs token sync or Printful price by hand, margin not guessed'}. "
         f"Wholesale outlets preferred. Highest-probability channel: {top['label']} ({top['probability_pct']}%, {top['band']}) "
         f"by shown factors. {len(on_file)} wholesale/franchise buyer(s) on file; "
         f"other channels are searches to open — no buyer invented.")

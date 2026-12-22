@@ -109,14 +109,25 @@ def profit_margin(retail_price, cost) -> float | None:
     return _money(Decimal(str(retail_price)) - Decimal(str(cost)))
 
 
-def bulk_unit_price(retail_price, cost) -> float | None:
-    """Bulk price (Deo 2026-12-22): Printful cost + half the profit
-    margin. Customer pays retail unless bulk is in consideration.
-    Unknown/non-positive margin -> None, never guessed from retail."""
-    margin = profit_margin(retail_price, cost)
-    if margin is None or margin <= 0:
+WHOLESALE_NEGOTIATION_ROOM = 5.00
+
+
+def wholesale_unit_price(cost) -> float | None:
+    """Wholesale price (Deo 2026-12-22 correction): cost + $5
+    negotiation room: negotiate from there, never break the cost
+    floor. Cost is the Printful.com price; the
+    StainlessDeoism sale price is keystoned. Supersedes the earlier
+    bulk = cost + half-margin rule. Unknown cost -> None, never
+    guessed from retail."""
+    if cost is None or float(cost) <= 0:
         return None
-    return _money(Decimal(str(cost)) + Decimal(str(margin)) / 2)
+    return _money(Decimal(str(cost)) + Decimal("5"))
+
+
+def bulk_unit_price(retail_price, cost) -> float | None:
+    """Compat alias: bulk/wholesale unit price = cost + $5
+    negotiation room (retail no longer enters the formula)."""
+    return wholesale_unit_price(cost)
 
 
 def effective_price(item: dict, computed_sale_price) -> float | None:
