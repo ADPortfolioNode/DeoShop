@@ -6,10 +6,11 @@
 // no separate concierge-only path that can drift from the buttons.
 
 export const CONCIERGE_HELP =
-  "Try: “go to step 2”, “select all”, “select none”, “select <product words>”, " +
+  "Try: “next”, “back”, “where am I”, “more tools”, “simple view”, " +
+  "“go to step 2”, “select all”, “select none”, “select <product words>”, " +
   "“add selected to flip cart”, “find buyers”, “filter source Poshmark”, " +
   "“all sources”, “search lens”, “clear filters”, “free only”, " +
-  "“prepare flip”, “confirm flip”, “open <product words>”.";
+  "“prepare flip”, “confirm flip”, “open <product words>”, “who's looking for <product>”, “find buyers for <product>”, “wholesale buyers for <product>”, “franchise buyers for <product>”.";
 
 const clean = (t) => String(t || "").toLowerCase().replace(/[“”"'.!?]/g, " ").replace(/\s+/g, " ").trim();
 
@@ -19,9 +20,23 @@ export function parseCommand(text, items = [], sources = []) {
   const t = clean(text);
   if (!t) return { action: "unknown", heard: t };
   if (/^(help|what can you do|commands)$/.test(t)) return { action: "help" };
+  if (/^(hi|hello|hey|how are you|thanks|thank you)$/.test(t)) return { action: "chat", reply: "Hi Deo — friendly concierge here. Ask me who's looking for an item, say find buyers, or wholesale buyers for a product — I match items to buyers, wholesalers and franchise buyers from their metadata." };
+  // Guided UI (Deo 2026-12-21): buttons + progress bar. Voice/typed
+  // "next"/"back" run the exact big-button handlers in App.jsx.
+  if (/^(next|continue|go next|next step)$/.test(t)) return { action: "next" };
+  if (/^(back|go back|previous|previous step)$/.test(t)) return { action: "back" };
+  if (/^(where am i|progress|what step|what next)$/.test(t)) return { action: "progress" };
+  if (/^(more tools|show more|show all tools|advanced)$/.test(t)) return { action: "more-tools" };
+  if (/^(simple view|simple|hide tools|fewer tools)$/.test(t)) return { action: "simple-view" };
   let m = t.match(/(?:go to |open |show )?step ([123])\b/);
   if (m) return { action: "step", step: Number(m[1]) };
-  if (/^(find buyers|find buyers for.*|go to buyers)$/.test(t)) return { action: "find-buyers" };
+  m = t.match(/^(?:wholesale buyers for|franchise buyers for|wholesale for|franchise for|sell wholesale|pitch wholesale) (.+)$/);
+  if (m) { const words=m[1].split(" "); const hit=items.find((i)=>words.every((w)=>clean(i.title).includes(w)||clean(i.category).includes(w)||(i.tags||[]).some((x)=>clean(x).includes(w))));
+    return hit ? {action:"wholesale-match",id:hit.id,title:hit.title} : {action:"search",query:m[1]}; }
+  m = t.match(/^(?:who s looking for|whos looking for|who is looking for|find buyers for|buyers for|match buyers for) (.+)$/);
+  if (m) { const words=m[1].split(" "); const hit=items.find((i)=>words.every((w)=>clean(i.title).includes(w)||clean(i.category).includes(w)||(i.tags||[]).some((x)=>clean(x).includes(w))));
+    return hit ? {action:"buyer-match",id:hit.id,title:hit.title} : {action:"search",query:m[1]}; }
+  if (/^(find buyers|go to buyers)$/.test(t)) return { action: "find-buyers" };
   if (/add (selected|them|these|all selected)? ?(to )?(the )?flip cart/.test(t) ||
       /^(add to cart|put .* in (the )?cart)$/.test(t)) return { action: "add-selected" };
   if (/^select all/.test(t)) return { action: "select-all" };

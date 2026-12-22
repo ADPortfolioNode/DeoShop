@@ -368,3 +368,51 @@ input:focus, select:focus, textarea:focus {
 .flip-toggle { display: flex; gap: 10px; align-items: flex-start; margin: 12px 0; cursor: pointer; }
 .flip-toggle input[type="checkbox"] { width: 22px; height: 22px; flex: 0 0 22px; margin-top: 2px; }
 .step-head { width: 100%; text-align: left; font-size: 22px; padding: 14px; margin-bottom: 12px; }
+
+/* --- Guided simple UI (Deo 2026-12-21): buttons + progress bars.
+   One progress bar, three big step buttons, one big Next button.
+   Secondary tools hide behind More tools; simple view is default. --- */
+.guide {
+  border: 2px solid var(--paper); padding: 16px; margin: 0 0 18px;
+  background: var(--coal); clip-path: var(--cut);
+  box-shadow: 6px 6px 0 var(--blood);
+}
+.guide-head { display: flex; justify-content: space-between; gap: 12px;
+  font-size: 20px; font-weight: 900; text-transform: uppercase; }
+.guide-track { height: 16px; background: var(--ash); margin: 10px 0 14px;
+  overflow: hidden; border: 1px solid var(--fog); }
+.guide-fill { display: block; height: 100%;
+  background: repeating-linear-gradient(-45deg, #fff 0 10px, #cfcfcf 10px 20px);
+  box-shadow: 0 0 16px rgba(255,255,255,0.65);
+  transition: width 0.45s var(--ease-out); }
+.guide-steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.guide-step {
+  font: inherit; cursor: pointer; text-align: center;
+  display: grid; gap: 2px; justify-items: center;
+  min-height: 84px; padding: 12px 8px;
+  color: var(--fog); background: var(--ink);
+  border: 2px solid var(--ash);
+  transition: all 0.25s var(--ease-out);
+}
+.guide-step:hover { color: var(--paper); border-color: var(--paper); }
+.guide-step.current { color: var(--ink); background: var(--paper);
+  border-color: var(--paper);
+  box-shadow: 0 0 22px rgba(255,255,255,0.45), 4px 4px 0 var(--blood); }
+.guide-step.current .card-sub { color: #333; }
+.guide-step-mark { width: 34px; height: 34px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 2px solid currentColor; font-weight: 900; font-size: 17px; }
+.guide-step.done .guide-step-mark { background: #16a34a; border-color: #16a34a; color: #fff; }
+.guide-plain { font-size: 17px; font-weight: 700; margin: 14px 0 4px; }
+.guide-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+.guide-actions .btn { min-height: 58px; font-size: 17px; }
+.guide-next { flex: 1 1 260px; }
+.guide-back, .guide-more { flex: 0 1 auto; }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
+.detail-actions { margin: 12px 0; }
+.detail-actions .btn { flex: 1 1 160px; }
+@media (max-width: 560px) {
+  .guide-steps { gap: 6px; }
+  .guide-step { min-height: 76px; padding: 10px 4px; font-size: 14px; }
+  .guide-next { flex-basis: 100%; order: -1; }
+}
