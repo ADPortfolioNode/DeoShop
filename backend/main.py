@@ -13,7 +13,7 @@ from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from . import audit_ledger, deliverable, flipcart, govauctions, hustle, resale, retail_apis, salepoints, scoring, sources as source_adapters, store, trends, workflow
+from . import audit_ledger, buyermatch, itemsearch, wholesale, deliverable, flipcart, govauctions, hustle, resale, retail_apis, salepoints, scoring, sources as source_adapters, store, trends, workflow
 from .repository import BuyerRepository, ConfigRepository, ItemRepository, SearchRepository
 
 items_repo = ItemRepository()
@@ -300,6 +300,27 @@ def list_item_buyers(item_id: str):
         ),
         "note": "Buyers are people you recorded, ranked by spread over purchase price + fees. The app never invents a buyer.",
     }
+
+
+@app.get("/api/item-search")
+def item_search(q: str = ""):
+    return itemsearch.item_search(items_repo.list_enriched(), q)
+
+
+@app.get("/api/items/{item_id}/buyer-matches")
+def item_buyer_matches(item_id: str):
+    item = items_repo.get(item_id)
+    if item is None:
+        raise HTTPException(404, "item not found")
+    return buyermatch.buyer_matches(item, buyers_repo.list_all())
+
+
+@app.get("/api/items/{item_id}/wholesale")
+def item_wholesale(item_id: str):
+    item = items_repo.get(item_id)
+    if item is None:
+        raise HTTPException(404, "item not found")
+    return wholesale.wholesale_workflow(item, buyers_repo.list_all())
 
 
 @app.post("/api/items/{item_id}/buyers", status_code=201)

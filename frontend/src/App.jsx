@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { SORTS, applyCatalog, facets, sourceOf } from "./catalog.js";
 import { CONCIERGE_HELP, parseCommand } from "./concierge.js";
+import { GUIDE_STEPS, backAction, nextAction, workflowProgress } from "./guided.js";
 
 /* Sin City shell, COLOR products (Deo 2026-12-18): the website is
    black-and-white; each product pops in full color. With no photo yet,
@@ -242,11 +243,16 @@ function ItemDetail({ item, config, onBack, onChanged }) {
   const [negotiated, setNegotiated] = useState(item.negotiated_price ?? "");
   const [salepoints, setSalepoints] = useState(null);
   const [salepointMsg, setSalepointMsg] = useState("");
+  const [buyerMatches, setBuyerMatches] = useState(null);
+  const [wholesale, setWholesale] = useState(null);
+  const [pitchMsg, setPitchMsg] = useState("");
 
   useEffect(() => {
     api(`/api/items/${item.id}/sales`).then(setSales).catch(() => setSales(null));
     api(`/api/items/${item.id}/buyers`).then(setBuyers).catch(() => setBuyers(null));
     api(`/api/items/${item.id}/salepoints`).then(setSalepoints).catch(() => setSalepoints(null));
+    api(`/api/items/${item.id}/buyer-matches`).then(setBuyerMatches).catch(() => setBuyerMatches(null));
+    api(`/api/items/${item.id}/wholesale`).then(setWholesale).catch(() => setWholesale(null));
   }, [item.id]);
 
   const findBuyers = async () => {
@@ -312,6 +318,12 @@ function ItemDetail({ item, config, onBack, onChanged }) {
   return (
     <div className="detail-card">
       <button className="btn" onClick={onBack}>← Back to products</button>
+      <div className="guide-actions detail-actions" aria-label="Product actions">
+        <button className="btn primary" onClick={() => document.getElementById("detail-buyers")?.scrollIntoView({ behavior: "smooth" })}>🤝 Find buyers</button>
+        <button className="btn" onClick={() => document.getElementById("detail-wholesale")?.scrollIntoView({ behavior: "smooth" })}>🏭 Wholesale</button>
+        <button className="btn" onClick={() => document.getElementById("detail-salepoints")?.scrollIntoView({ behavior: "smooth" })}>🏪 Where it sells</button>
+        <button className="btn" onClick={() => document.getElementById("detail-add-buyer")?.scrollIntoView({ behavior: "smooth" })}>➕ Add a buyer</button>
+      </div>
       <ProductStage item={item} hero />
       {item.seed && <p className="demo-tag">DEMO DATA — not a real listing. Replace with your own finds.</p>}
       {item.photos && item.photos.length > 0 ? (
@@ -410,11 +422,51 @@ function ItemDetail({ item, config, onBack, onChanged }) {
         </ul>
       )}
 
-      <h3>Where it sells — real salepoints</h3>
+      <h3 id="detail-salepoints">Where it sells — real salepoints</h3>
       <button className="btn primary" onClick={searchSalepoints}>Search where this sells</button>
       {salepointMsg && <p className="muted">{salepointMsg}</p>}
       <SalepointResults result={salepoints} />
 
+            <h3 id="detail-buyers">Buyers matched to this item</h3>
+      {buyerMatches === null ? <p className="muted">Searching buyers from this item's metadata…</p> : (<div>
+        <p className="concierge">🤝 {buyerMatches.inference}</p>
+        <p><b>{buyerMatches.counts.matched_buyers} buyers on file match</b> · {buyerMatches.counts.resources} buyer resources · {buyerMatches.counts.queries} buyer queries</p>
+        <ul className="sales">{buyerMatches.queries.map((q) => <li key={q.kind}><b>{q.query}</b> — {q.why}</li>)}</ul>
+        <div className="cards">{buyerMatches.resources.map((r) => (
+          <div className="buyer-card" key={r.key}><div className="card-top"><b>{r.label}</b><span className="card-sub">{r.badge}</span></div>
+          <p className="card-sub">{r.note}</p><a className="btn" href={r.url} target="_blank" rel="noreferrer">Search buyers ↗</a></div>))}
+        </div>
+        {buyerMatches.matched_buyers.length > 0 && <ul className="sales">{buyerMatches.matched_buyers.map((b,i)=><li key={i}><b>{b.name}</b> — matched on {b.matched_on}, top price {money(b.max_price)}</li>)}</ul>}
+        <p className="muted">{buyerMatches.note}</p>
+      </div>)}
+      <h3 id="detail-wholesale">Wholesale &amp; franchise workflow — your product to bulk buyers</h3>
+      {wholesale === null ? <p className="muted">Scoring wholesale/franchise channels from this product's metadata…</p> : (<div>
+        <p className="concierge">🏭 {wholesale.inference}</p>
+        <Meter label="Wholesale pack ready" pct={wholesale.profile.readiness_pct} hot={wholesale.profile.readiness_pct>=70} />
+        <Meter label="Wholesale steps done" pct={wholesale.steps.length ? wholesale.steps.filter((st)=>st.done).length/wholesale.steps.length*100 : 0} />
+        <p><b>{wholesale.counts.high_probability} high-probability channels</b> · {wholesale.counts.channels} channels ranked · {wholesale.counts.buyers_on_file} wholesale/franchise buyers on file · pack {wholesale.profile.readiness_pct}% ready</p>
+        <ol className="sales">{wholesale.steps.map((st)=>(<li key={st.step}>{st.done?"☑":"☐"} <b>Step {st.step}: {st.title}</b> — {st.detail} <span className="muted">Gate: {st.gate}</span></li>))}</ol>
+        <h4>Wholesale pack readiness</h4>
+        <ul className="sales">{wholesale.profile.readiness.map((r)=>(<li key={r.key}>{r.ok?"☑":"☐"} {r.label}</li>))}</ul>
+        <h4>Price tiers (test wholesale = 50% retail; your margin only when real cost recorded)</h4>
+        <ul className="sales">{wholesale.profile.tiers.map((t)=>(<li key={t.moq}><b>{t.moq}+ units</b> — {money(t.unit_price)}/unit · order {money(t.order_value)} · retailer margin {t.retailer_margin_pct ?? "—"}% · your margin {t.deo_margin===null?"unknown — set real cost":money(t.deo_margin)}</li>))}</ul>
+        <h4>High-probability wholesale / franchise channels</h4>
+        <div className="cards">{wholesale.channels.map((c)=>(
+          <div className="buyer-card" key={c.key}><div className="card-top"><b>{c.label}</b><span className="card-sub">{c.band} · {c.probability_pct}% · {c.badge}</span></div>
+          <p className="card-sub">{c.why}</p>
+          <p className="card-sub">{c.factors.map((f)=>f.factor+" "+(f.points>=0?"+":"")+f.points).join(" · ")}</p>
+          <a className="btn" href={c.url} target="_blank" rel="noreferrer">Search wholesale buyers ↗</a></div>))}
+        </div>
+        <h4>Metadata searches</h4>
+        <ul className="sales">{wholesale.queries.map((q)=>(<li key={q.kind}><b>{q.query}</b> — {q.why}</li>))}</ul>
+        {wholesale.buyers_on_file.length>0 && (<div><h4>Wholesale/franchise buyers on file</h4>
+        <ul className="sales">{wholesale.buyers_on_file.map((b,i)=>(<li key={i}><b>{b.name}</b> — {b.probability_pct}% fit · top price {money(b.max_price)} · {b.factors.map((f)=>f.factor).join("; ")}</li>))}</ul></div>)}
+        <h4>Pitch draft — draft only, exact-text approval before sending</h4>
+        <pre className="muted" style={{whiteSpace:"pre-wrap"}}>{wholesale.pitch_draft}</pre>
+        <button className="btn" onClick={async()=>{try{await navigator.clipboard.writeText(wholesale.pitch_draft);setPitchMsg("Pitch draft copied — nothing sent.");}catch{setPitchMsg("Copy blocked by browser — select the draft text by hand.");}}}>Copy pitch draft</button>
+        {pitchMsg && <p className="concierge" aria-live="polite">{pitchMsg}</p>}
+        <p className="muted">{wholesale.note}</p>
+      </div>)}
       <h3>Find buyers</h3>
       <button className="btn primary" onClick={findBuyers}>Find buyers for this item</button>
       {finding && <p className="muted">{finding}</p>}
@@ -439,7 +491,7 @@ function ItemDetail({ item, config, onBack, onChanged }) {
       ) : (
         <p className="muted">No buyers recorded yet — add a real buyer below with the top price they will pay.</p>
       )}
-      <h4>Add a buyer</h4>
+      <h4 id="detail-add-buyer">Add a buyer</h4>
       <label>Name<input value={buyerDraft.name} onChange={(e) => setBuyerDraft({ ...buyerDraft, name: e.target.value })} /></label>
       <label>Contact<input value={buyerDraft.contact} onChange={(e) => setBuyerDraft({ ...buyerDraft, contact: e.target.value })} /></label>
       <label>Top price they will pay ($)<input type="number" inputMode="decimal" value={buyerDraft.max_price} onChange={(e) => setBuyerDraft({ ...buyerDraft, max_price: e.target.value })} /></label>
@@ -1419,6 +1471,26 @@ function GovAuctions() {
 }
 
 
+
+function ItemSourceSearch({ onOpen, items }) {
+  const [q, setQ] = useState(""); const [res, setRes] = useState(null);
+  const run = async () => { try { setRes(await api("/api/item-search?q=" + encodeURIComponent(q))); } catch (e) { setRes({ error: e.message }); } };
+  useEffect(() => { run(); }, []);
+  return (<section className="workflow-search" aria-label="Search available items by source">
+    <h3>Search available items — Marketplace, Craigslist, Google, your products</h3>
+    <div className="row"><input value={q} onChange={(e)=>setQ(e.target.value)} onKeyDown={(e)=>{if(e.key==="Enter")run();}} placeholder="tshirts" aria-label="Item search" />
+    <button className="btn primary" onClick={run}>Search all sources</button></div>
+    {res && !res.error && (<div><p className="concierge">{res.total_matched} items on file match{res.query ? " “"+res.query+"”" : ""} · counts dynamic by source</p>
+    <div className="cards">{res.sources.map((src)=>(<div className="buyer-card" key={src.key}>
+      <div className="card-top"><b>{src.label}</b><span className="card-sub">{src.badge} · {src.count} on file</span></div>
+      <p className="card-sub">{src.note}</p><a className="btn" href={src.url} target="_blank" rel="noreferrer">Search {src.label} ↗</a></div>))}</div>
+    <h4>Other items you can sell — not only your products ({res.other_items_count})</h4>
+    <ul className="sales">{res.items.map((it)=>(<li key={it.id}><b>{it.title}</b> · Source: {it.source}{it.is_deo_product?" · YOUR PRODUCT":" · OTHER ITEM"} · profit {money(it.profit)} · likely keep {money(it.likely_profit)} <button className="btn" onClick={()=>{const full=(items||[]).find((x)=>x.id===it.id); if(full&&onOpen)onOpen(full);}}>Match buyers</button></li>))}</ul>
+    <p className="muted">{res.note}</p></div>)}
+    {res?.error && <p className="error">{res.error}</p>}
+  </section>);
+}
+
 function WorkflowHome({ dash, error, onOpen, onAdd, onLoaded }) {
   const [step, setStep] = useState(1);
   const [selected, setSelected] = useState([]);
@@ -1426,6 +1498,9 @@ function WorkflowHome({ dash, error, onOpen, onAdd, onLoaded }) {
   const [cartKey, setCartKey] = useState(0);
   const [cmd, setCmd] = useState("");
   const [cmdMsg, setCmdMsg] = useState("");
+  // Simple view default (Deo 2026-12-21): big buttons + progress bar
+  // first; secondary find tools hide behind "More tools" until tapped.
+  const [showMore, setShowMore] = useState(false);
   const toggleSel = (id) => setSelected((cur) =>
     cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]);
   const cat = useCatalog(dash ? dash.items : []);
@@ -1459,6 +1534,26 @@ function WorkflowHome({ dash, error, onOpen, onAdd, onLoaded }) {
     }
   };
   const findBuyers = async () => { await addSelected(); setStep(3); };
+  const prepareFlip = async () => {
+    await api("/api/flip-cart/prepare", { method: "POST" });
+    setCartKey((k) => k + 1); setStep(3);
+  };
+  // The one big Next button and concierge "next" run THIS handler —
+  // same code path, no drift between voice and taps.
+  const goNext = async () => {
+    const n = nextAction({ step, itemCount: dash ? dash.items.length : 0,
+                           selectedCount: selected.length });
+    if (n.disabled) { setCmdMsg(n.label + "."); return n; }
+    if (n.action === "find-buyers") await findBuyers();
+    else if (n.action === "prepare") await prepareFlip();
+    else setStep(n.step);
+    return n;
+  };
+  const goBack = () => {
+    const b = backAction({ step });
+    if (!b.disabled) setStep(b.step);
+    return b;
+  };
   // Concierge: voice + typed commands run the SAME handlers as taps.
   const runCommand = async (text) => {
     const items = dash ? dash.items : [];
@@ -1467,8 +1562,17 @@ function WorkflowHome({ dash, error, onOpen, onAdd, onLoaded }) {
     const say = (m) => setCmdMsg(m);
     switch (c.action) {
       case "help": say(CONCIERGE_HELP); break;
+      case "next": { const n = await goNext(); say(n.disabled ? n.label + "." : "Next: " + n.label); } break;
+      case "back": { const b = goBack(); say(b.disabled ? "Already at Step 1." : "Back to Step " + b.step + "."); } break;
+      case "progress": { const p = workflowProgress({ step, itemCount: items.length, selectedCount: selected.length });
+        say(p.label + " — " + p.pct + "%. " + p.plain); } break;
+      case "more-tools": setShowMore(true); say("More tools open — every find tool is below the steps."); break;
+      case "simple-view": setShowMore(false); say("Simple view — big buttons and the progress bar only."); break;
       case "step": setStep(c.step); say("Step " + c.step + " open."); break;
       case "find-buyers": await findBuyers(); say("Selected added to flip cart, Step 3 buyers open."); break;
+      case "buyer-match": { const it = items.find((i) => i.id === c.id); if (it) onOpen(it); say("Searching buyers for " + c.title + " from its metadata — who's looking, wholesale, marketplace."); } break;
+      case "chat": say(c.reply); break;
+      case "wholesale-match": { const it = items.find((i) => i.id === c.id); if (it) onOpen(it); say("Wholesale & franchise workflow for " + c.title + " — high-probability channels, price tiers, pitch draft. Nothing sent."); } break;
       case "add-selected": setStep(3); say(await addSelected() ? "Added — see flip cart below." : "See cart message below."); break;
       case "select-all": setSelected(cat.shown.map((i) => i.id)); setStep(2);
         say(cat.shown.length + " shown items selected" + (cat.source ? " from " + cat.source : "") + "."); break;
@@ -1482,7 +1586,7 @@ function WorkflowHome({ dash, error, onOpen, onAdd, onLoaded }) {
       case "clear-filters": cat.setQuery(""); cat.setCategory(""); cat.setTag(""); cat.setSource(""); cat.setFreeOnly(false);
         say("Filters cleared — all sources, all products."); break;
       case "free-only": cat.setFreeOnly(true); setStep(1); say("Free only on."); break;
-      case "prepare": try { await api("/api/flip-cart/prepare", { method: "POST" }); setCartKey((k) => k + 1); setStep(3);
+      case "prepare": try { await prepareFlip();
         say("Flip prepared — drafts in cart below, nothing sent."); } catch (e) { say("Prepare failed: " + e.message); } break;
       case "confirm": try { await api("/api/flip-cart/confirm", { method: "POST", body: JSON.stringify({ step: "confirm" }) });
         setCartKey((k) => k + 1); setStep(3); say("Confirmed — drafts still need your exact-text approval."); }
@@ -1517,7 +1621,52 @@ function WorkflowHome({ dash, error, onOpen, onAdd, onLoaded }) {
   return (
     <div>
       <h2>Flip workflow</h2>
-      <p className="concierge">Step 1: Find items. Step 2: You select items. Step 3: Find buyers for the selected, including wholesale. That is the whole flip workflow.</p>
+      {(() => {
+        const prog = workflowProgress({ step, itemCount: dash.items.length,
+                                        selectedCount: selected.length });
+        const nxt = nextAction({ step, itemCount: dash.items.length,
+                                 selectedCount: selected.length });
+        const bak = backAction({ step });
+        return (
+          <section className="guide" aria-label="Guided flip progress">
+            <div className="guide-head">
+              <b>{prog.label}</b><span>{prog.pct}%</span>
+            </div>
+            <div className="guide-track" role="progressbar" aria-label="Flip progress"
+              aria-valuemin={0} aria-valuemax={100} aria-valuenow={prog.pct}
+              aria-valuetext={prog.label}>
+              <span className="guide-fill" style={{ width: prog.pct + "%" }} />
+            </div>
+            <div className="guide-steps">
+              {GUIDE_STEPS.map((g) => (
+                <button key={g.n} type="button"
+                  className={"guide-step" + (step === g.n ? " current" : "") + (prog.gates[g.n] ? " done" : "")}
+                  aria-current={step === g.n ? "step" : undefined}
+                  aria-label={"Step " + g.n + ": " + g.title + (prog.gates[g.n] ? " — done" : "")}
+                  onClick={() => setStep(g.n)}>
+                  <span className="guide-step-mark">{prog.gates[g.n] ? "✓" : g.n}</span>
+                  <span>{g.title}</span>
+                  <span className="card-sub">
+                    {g.n === 1 ? dash.items.length + " items"
+                      : g.n === 2 ? selected.length + " selected"
+                      : "incl. wholesale"}
+                  </span>
+                </button>
+              ))}
+            </div>
+            <p className="guide-plain" aria-live="polite">{prog.plain}</p>
+            <div className="guide-actions">
+              <button className="btn guide-back" disabled={bak.disabled}
+                onClick={goBack}>{bak.label}</button>
+              <button className="btn primary guide-next" disabled={nxt.disabled}
+                onClick={goNext}>{nxt.label}</button>
+              <button className="btn guide-more" aria-expanded={showMore}
+                onClick={() => setShowMore(!showMore)}>
+                {showMore ? "Simple view" : "More tools"}</button>
+            </div>
+          </section>
+        );
+      })()}
       <section className="workflow-search" aria-label="Concierge commands">
         <h3>🤝 Concierge — say it or type it</h3>
         <div className="row">
@@ -1538,6 +1687,7 @@ function WorkflowHome({ dash, error, onOpen, onAdd, onLoaded }) {
       <section className="workflow-search" aria-label="Step 1 find items">
         {head(1, "Find items", "autoload menu: Google, your store, free sources")}
         {step === 1 && (<div>
+          <ItemSourceSearch onOpen={onOpen} items={dash.items} />
           <ProductLoader count={dash.items.length} onLoaded={onLoaded} />
           <GovAuctions />
           <h3>Your products — tap one, then Step 2 finds its buyers</h3>
@@ -1551,12 +1701,14 @@ function WorkflowHome({ dash, error, onOpen, onAdd, onLoaded }) {
           </>)}
           <button className="btn primary" onClick={() => setStep(2)}>
             Done finding — go to Step 2: Select items →</button>
+          {showMore && (<div>
           <h3>More ways to find items</h3>
           <SourceMenu onLoaded={onLoaded} />
           <StainlessAutoload onLoaded={onLoaded} />
           <ResaleStart />
           <DeliverableFind onOpen={onOpen} onChanged={onLoaded} />
           <WorkflowSearch onOpen={onOpen} onAdd={onAdd} />
+          </div>)}
         </div>)}
       </section>
       <section className="workflow-search" aria-label="Step 2 select items">
@@ -1577,7 +1729,7 @@ function WorkflowHome({ dash, error, onOpen, onAdd, onLoaded }) {
                   <input type="checkbox" checked={selected.includes(it.id)}
                     aria-label={"Select " + it.title}
                     onChange={() => toggleSel(it.id)} />
-                  <span><b>{it.title}</b> — likely keep {money(it.likely_profit)}
+                  <span><button type="button" className="btn" onClick={() => onOpen(it)}>{it.title} — find buyers</button> — likely keep {money(it.likely_profit)}
                     {" · Source: " + sourceOf(it)}
                     {it.meta?.source_system === "stainlessdeoism" ? " · YOUR STORE" : ""}</span>
                 </label>
@@ -1605,7 +1757,7 @@ function WorkflowHome({ dash, error, onOpen, onAdd, onLoaded }) {
             wholesale and bulk purchasers, and merchants looking for products.
             Outreach is drafted for you and never sent without your approval.</p>
           <FlipCart onOpen={onOpen} refreshKey={cartKey} />
-          <SalepointsTab />
+          {showMore && <SalepointsTab />}
           <button className="btn" onClick={() => setStep(2)}>← Back to Step 2: Select items</button>
         </div>)}
       </section>

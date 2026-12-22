@@ -1,0 +1,271 @@
+"""Deo products -> wholesale / franchise buyers (Deo 2026-12-21).
+
+Workflow: his items as products to wholesalers and franchise buyers,
+high-probability channels first. Metadata builds the searches; every
+resource is honest (OPEN BY HAND / NEEDS ACCOUNT / NEEDS KEY), no
+buyer, contact, cost, or probability evidence is invented. Scores are
+transparent fit scores from recorded fields only — a ranking aid,
+never a promised close rate. Outreach is draft-only, exact-text
+approval before any send. Legal lane: own the product / wholesale
+agreement as seller of record; never sell-then-buy retail arbitrage.
+"""
+from __future__ import annotations
+import re, urllib.parse
+from . import salepoints
+from .buyermatch import metadata_terms
+
+APPAREL = ("shirt", "tee", "hoodie", "sweatshirt", "hat", "cap", "apparel",
+           "clothing", "jacket", "dress", "pants", "shoes", "sneaker")
+WHOLESALE_WORDS = ("wholesale", "bulk", "franchise", "retailer", "distributor",
+                   "stockist", "reseller", "merchant", "boutique", "uniform",
+                   "corporate gift", "merch")
+
+
+def is_deo_product(item):
+    meta = item.get("meta") or {}
+    return (meta.get("source_system") == "stainlessdeoism"
+            or "stainlessdeoism" in str(item.get("source", "")).lower())
+
+
+def _num(v):
+    try:
+        return float(v) if v not in (None, "") else None
+    except (TypeError, ValueError):
+        return None
+
+
+def effective_category(item):
+    """Denise flag 2026-12-21: store category 'AI & Productivity Tools'
+    on a t-shirt poisoned wholesale queries. Title/tags win when they
+    name apparel plainly; recorded category otherwise."""
+    hay = " ".join([item.get("title", "")] + list(item.get("tags") or [])).lower()
+    for word, label in (("t-shirt", "t-shirts"), ("tshirt", "t-shirts"),
+                        ("hoodie", "hoodies"), ("sweatshirt", "sweatshirts"),
+                        ("hat", "hats"), ("cap", "caps"), ("shirt", "shirts")):
+        if word in hay:
+            return label
+    return item.get("category") or ""
+
+
+def product_profile(item):
+    m = metadata_terms(item)
+    hay = " ".join([item.get("title", ""), item.get("category", "")]
+                   + list(item.get("tags") or [])).lower()
+    apparel = any(w in hay for w in APPAREL)
+    retail = _num(item.get("requested_price")) or _num(item.get("market_max"))
+    cost = _num(item.get("buy_in"))
+    cost_known = bool(cost and cost > 0)
+    # Suggested TEST wholesale price = 50% of retail (retailer keeps
+    # ~50% margin). Labelled a test price, not Deo's margin: his cost
+    # is unknown until buy_in is his real cost.
+    test_ws = round(retail * 0.5, 2) if retail else None
+    tiers = []
+    for moq, disc in ((12, 0.50), (24, 0.48), (50, 0.45), (100, 0.42)):
+        unit = round(retail * disc, 2) if retail else None
+        tiers.append({"moq": moq, "unit_price": unit,
+                      "order_value": round(unit * moq, 2) if unit else None,
+                      "retailer_margin_pct": round((1 - disc) * 100) if retail else None,
+                      "deo_margin": (round(unit - cost, 2) if unit and cost_known else None)})
+    meta = item.get("meta") or {}
+    readiness = [
+        ("photos", bool(item.get("photos")), "product photos on file"),
+        ("description", bool(item.get("description")), "description / line-sheet copy"),
+        ("retail_price", retail is not None, "retail price recorded"),
+        ("real_cost", cost_known, "real unit cost recorded as buy-in (store feed shows selling price, not cost)"),
+        ("category_tags", bool(item.get("category") or item.get("tags")), "category/tags for buyer metadata"),
+        ("variants", bool(meta.get("size") or meta.get("color") or len(item.get("photos") or []) > 1),
+         "size/color variants evidenced"),
+        ("upc_gtin", bool(meta.get("upc") or meta.get("gtin") or meta.get("sku")),
+         "UPC/GTIN/SKU recorded (retailers/franchise often require)"),
+        ("case_pack_lead", bool(meta.get("case_pack") or meta.get("lead_time")),
+         "case pack + lead time recorded"),
+    ]
+    ready = sum(1 for _, ok, _ in readiness if ok)
+    return {"is_deo_product": is_deo_product(item), "apparel": apparel,
+            "retail_price": retail, "cost_known": cost_known,
+            "unit_cost": cost if cost_known else None,
+            "test_wholesale_price": test_ws, "tiers": tiers,
+            "readiness": [{"key": k, "ok": ok, "label": label} for k, ok, label in readiness],
+            "readiness_pct": round(ready / len(readiness) * 100),
+            "metadata": m, "effective_category": effective_category(item)}
+
+
+def wholesale_queries(item):
+    m = metadata_terms(item); q = m["query"]; cat = effective_category(item) or q
+    loc = item.get("location") or "Queens NY"
+    if "online" in loc.lower() or "stainless" in loc.lower():
+        loc = "Queens NY"
+    return [
+        {"kind": "wholesale_buyer", "query": f"who's looking for wholesale {cat}",
+         "why": "wholesale buyers asking for this category"},
+        {"kind": "distributor", "query": f"{cat} wholesale distributor buyer {loc}",
+         "why": "distributors who stock this category near Deo"},
+        {"kind": "stockist", "query": f"independent retailer stockist wholesale {q}",
+         "why": "shops that stock products like this"},
+        {"kind": "franchise", "query": f"franchise locations bulk merch buyer {cat}",
+         "why": "franchise groups buying for many locations"},
+        {"kind": "corporate", "query": f"corporate gifts bulk order {cat} buyer",
+         "why": "corporate/uniform bulk orders"},
+        {"kind": "campus_gift", "query": f"campus bookstore gift shop wholesale {cat}",
+         "why": "campus/gift retail buyers"},
+    ]
+
+
+def _channel(key, label, base, badge, url, why, apparel_bonus=0):
+    return {"key": key, "label": label, "base_fit": base, "badge": badge,
+            "url": url, "why": why, "apparel_bonus": apparel_bonus}
+
+
+def channel_targets(item, profile, buyers):
+    """Rank wholesale/franchise channels by transparent fit score.
+
+    Score = channel base fit + category fit + readiness share +
+    recorded-buyer evidence - access friction. Every factor is shown;
+    unknown evidence scores 0 and says so."""
+    m = metadata_terms(item); q = m["query"]; cat = effective_category(item) or q
+    enc = urllib.parse.quote_plus(q); cenc = urllib.parse.quote_plus(cat)
+    g = lambda s: "https://www.google.com/search?q=" + urllib.parse.quote_plus(s)
+    channels = [
+        _channel("local_retailers", "Local independent retailers / boutiques", 34,
+                 "OPEN BY HAND", g(f"independent boutique retailer wholesale {cat} Queens NY"),
+                 "Walk-in-able shops; small first orders, fast yes/no.", 8),
+        _channel("faire", "Faire wholesale marketplace", 32, "NEEDS ACCOUNT",
+                 "https://www.faire.com/brand", "Retailers already buying wholesale there; brand account + approval.", 6),
+        _channel("franchise_groups", "Franchise groups / multi-location buyers", 30,
+                 "OPEN BY HAND", g(f"franchise group bulk merch buyer {cat}"),
+                 "One yes can mean many locations; longer cycle, needs line sheet + UPC.", 4),
+        _channel("corporate_uniform", "Corporate gifts / uniform / team bulk buyers", 28,
+                 "OPEN BY HAND", g(f"corporate gifts bulk order {cat} buyer"),
+                 "Bulk orders without retail shelf space.", 10),
+        _channel("rangeme", "RangeMe retail buyers", 26, "NEEDS ACCOUNT",
+                 "https://www.rangeme.com/suppliers", "Retail category buyers review products there; supplier account.", 2),
+        _channel("distributors", "Wholesale distributors", 24, "OPEN BY HAND",
+                 g(f"{cat} wholesale distributor buyer New York"),
+                 "Volume lane; needs case pack, lead time, margin proof.", 2),
+        _channel("campus_gift", "Campus bookstores / gift shops", 24, "OPEN BY HAND",
+                 g(f"campus bookstore gift shop wholesale {cat}"),
+                 "Apparel/gift fit, seasonal buying.", 10),
+        _channel("linkedin", "LinkedIn buyers (retail/franchise merch)", 20,
+                 "NEEDS ACCOUNT", f"https://www.linkedin.com/search/results/all/?keywords={cenc}%20wholesale%20buyer",
+                 "Named people search; outreach draft-only, exact approval.", 2),
+        _channel("thomasnet", "Thomasnet distributors", 18, "OPEN BY HAND",
+                 f"https://www.thomasnet.com/search.html?what={enc}",
+                 "Industrial/distributor directory evidence.", 0),
+        _channel("trade_shows", "Trade shows / wholesale markets", 16, "OPEN BY HAND",
+                 g(f"{cat} wholesale trade show buyer exhibitor"),
+                 "Face-to-face buyers; travel/time cost, verify dates.", 4),
+    ]
+    evidence = 10 if buyers else 0
+    readiness_pts = round(profile["readiness_pct"] / 100 * 25)
+    friction = {"OPEN BY HAND": 0, "NEEDS ACCOUNT": 6, "NEEDS KEY": 8}
+    out = []
+    for c in channels:
+        cat_pts = c.pop("apparel_bonus") if profile["apparel"] else 2
+        factors = [
+            {"factor": "channel fit", "points": c["base_fit"]},
+            {"factor": "category fit" + (" (apparel)" if profile["apparel"] else ""), "points": cat_pts},
+            {"factor": f"wholesale pack readiness {profile['readiness_pct']}%", "points": readiness_pts},
+            {"factor": "buyers on file evidence" if buyers else "no wholesale buyer on file yet",
+             "points": evidence},
+            {"factor": f"access friction ({c['badge'].lower()})", "points": -friction[c["badge"]]},
+        ]
+        score = max(0, min(100, sum(f["points"] for f in factors)))
+        out.append({**c, "probability_pct": score,
+                    "band": "HIGH" if score >= 65 else "MEDIUM" if score >= 45 else "LOW",
+                    "factors": factors})
+    return sorted(out, key=lambda c: -c["probability_pct"])
+
+
+def wholesale_buyers_on_file(item, profile, buyers):
+    hay = " ".join([item.get("title", ""), item.get("category", "")]
+                   + list(item.get("tags") or [])).lower()
+    out = []
+    for b in buyers:
+        blob = " ".join([str(b.get("name", "")), str(b.get("source", "")),
+                         str(b.get("notes", ""))]
+                        + [str(w) for w in (b.get("wants") or [])]).lower()
+        wholesale = any(w in blob for w in WHOLESALE_WORDS)
+        wants = [str(w).lower() for w in (b.get("wants") or [])]
+        hay_words = set(re.findall(r"[a-z0-9]+", hay))
+        match = b.get("item_id") == item.get("id") or any(
+            w and (w in hay or hay in w
+                   or bool(set(re.findall(r"[a-z0-9]+", w)) & hay_words))
+            for w in wants)
+        if not (wholesale and match):
+            continue
+        score, factors = 40, [{"factor": "wholesale/franchise buyer on file, wants match", "points": 40}]
+        if b.get("contact"):
+            score += 15; factors.append({"factor": "contact recorded", "points": 15})
+        top, test = _num(b.get("max_price")), profile["test_wholesale_price"]
+        if top is not None and test is not None:
+            pts = 25 if top >= test else 5
+            score += pts
+            factors.append({"factor": f"top price ${top:g} vs test wholesale ${test:g}", "points": pts})
+        else:
+            factors.append({"factor": "top price unknown — not guessed", "points": 0})
+        if b.get("location"):
+            score += 10; factors.append({"factor": "location recorded", "points": 10})
+        if str(b.get("status", "")).lower() in ("warm", "replied", "deposit", "ordered"):
+            score += 10; factors.append({"factor": f"status {b['status']}", "points": 10})
+        out.append({**b, "probability_pct": min(100, score), "factors": factors})
+    return sorted(out, key=lambda b: -b["probability_pct"])
+
+
+def pitch_draft(item, profile):
+    price = (f"${profile['test_wholesale_price']:g}" if profile["test_wholesale_price"]
+             else "[set wholesale price]")
+    retail = (f"${profile['retail_price']:g}" if profile["retail_price"] else "[retail price]")
+    return (
+        f"Hi [buyer name] — I make “{item.get('title')}” "
+        f"({effective_category(item) or 'retail product'}), retailing at {retail}. "
+        f"Wholesale test price {price}/unit at 12+ units, tier pricing at 24/50/100. "
+        f"Sizes/colors: [confirm variants]. Lead time: [confirm]. "
+        f"Happy to send a sample / line sheet. Open to a small first order?\n"
+        f"— Anthony Dickerson, StainlessDeoism.biz\n"
+        f"[DRAFT ONLY — exact-text approval before sending. Confirm cost, MOQ, "
+        f"lead time, UPC and returns first.]")
+
+
+def wholesale_workflow(item, buyers):
+    profile = product_profile(item)
+    on_file = wholesale_buyers_on_file(item, profile, buyers)
+    channels = channel_targets(item, profile, on_file)
+    queries = wholesale_queries(item)
+    steps = [
+        {"step": 1, "title": "Wholesale pack", "gate": "photos, description, retail price, real cost, variants, UPC, case pack/lead time recorded",
+         "done": profile["readiness_pct"] == 100,
+         "detail": f"Pack {profile['readiness_pct']}% ready — unchecked items below are the blockers."},
+        {"step": 2, "title": "Price tiers", "gate": "test wholesale = 50% retail; Deo margin only when real cost recorded",
+         "done": profile["test_wholesale_price"] is not None and profile["cost_known"],
+         "detail": "12/24/50/100-unit tiers computed; margin unknown until cost set." if not profile["cost_known"]
+                   else "Tiers + Deo margin computed from recorded cost."},
+        {"step": 3, "title": "High-probability targets", "gate": "channels ranked by shown fit factors; buyers on file first",
+         "done": bool(channels), "detail": f"{len(channels)} channels ranked, {len(on_file)} wholesale/franchise buyer(s) on file."},
+        {"step": 4, "title": "Pitch draft", "gate": "draft only — exact-text approval before any send",
+         "done": True, "detail": "Draft generated from metadata; nothing sent."},
+        {"step": 5, "title": "Sample / deposit gate", "gate": "sample or deposit before bulk fulfilment; no spend on hope",
+         "done": False, "detail": "Buyer commitment first, then produce/ship."},
+        {"step": 6, "title": "Fulfil legal", "gate": "own product / wholesale agreement as seller of record; invoice + ledger",
+         "done": False, "detail": "Never sell-then-buy retail arbitrage."},
+    ]
+    top = channels[0] if channels else None
+    inference = (
+        f"Wholesale inference for “{item.get('title')}”: "
+        f"{'your product' if profile['is_deo_product'] else 'not marked your product'}, "
+        f"pack {profile['readiness_pct']}% ready, "
+        f"test wholesale {('$' + format(profile['test_wholesale_price'], 'g')) if profile['test_wholesale_price'] else 'unknown — set retail price'}, "
+        f"cost {'recorded' if profile['cost_known'] else 'UNKNOWN — margin not guessed'}. "
+        f"Highest-probability channel: {top['label']} ({top['probability_pct']}%, {top['band']}) "
+        f"by shown factors. {len(on_file)} wholesale/franchise buyer(s) on file; "
+        f"other channels are searches to open — no buyer invented.")
+    return {"item_id": item.get("id"), "title": item.get("title"),
+            "profile": profile, "queries": queries, "channels": channels,
+            "buyers_on_file": on_file, "steps": steps,
+            "pitch_draft": pitch_draft(item, profile),
+            "counts": {"channels": len(channels), "queries": len(queries),
+                       "buyers_on_file": len(on_file),
+                       "high_probability": sum(1 for c in channels if c["band"] == "HIGH")},
+            "inference": inference,
+            "note": "Probability = transparent fit score from recorded fields, not a promised close rate. "
+                    "Resources labelled OPEN BY HAND / NEEDS ACCOUNT — no buyer or contact invented. "
+                    "Outreach draft-only, exact-text approval. Legal: own it / wholesale agreement, never retail arbitrage."}
