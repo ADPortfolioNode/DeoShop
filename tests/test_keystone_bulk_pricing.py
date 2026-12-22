@@ -1,6 +1,7 @@
 """Deo 2026-12-22: Printful vendor store buy-in; paid orders honored,
 display already keystoned; profit uses item cost not retail; customer
-pays retail unless bulk, then bulk = Printful cost + half margin."""
+sale price keystoned; wholesale = cost + $5 negotiation room
+(correction 2026-12-22, supersedes half-margin); profit = retail - cost."""
 import subprocess
 from pathlib import Path
 from backend import pricing, store, wholesale
@@ -15,23 +16,25 @@ TEE = {"id": "sd-1", "title": "Radiate t-shirt", "category": "tshirts",
 def test_keystone_and_bulk_formula():
     assert pricing.keystone_display_price(10) == 20
     assert pricing.profit_margin(30, 10) == 20
-    assert pricing.bulk_unit_price(30, 10) == 20  # 10 + half of 20
-    assert pricing.bulk_unit_price(19.19, 13.50) == 16.35
-    assert pricing.bulk_unit_price(30, None) is None
-    assert pricing.bulk_unit_price(10, 10) is None  # no margin, no bulk
+    assert pricing.wholesale_unit_price(10) == 15  # cost + $5 room
+    assert pricing.bulk_unit_price(30, 10) == 15  # retail not in formula
+    assert pricing.bulk_unit_price(19.19, 13.50) == 18.50
+    assert pricing.bulk_unit_price(30, None) is None  # unknown honest
 
 
-def test_profile_customer_retail_bulk_half_margin():
+def test_profile_wholesale_cost_plus_five_negotiation_room():
     p = wholesale.product_profile(TEE)
     assert p["customer_price"] == 19.19 and p["unit_cost"] == 13.50
-    assert p["profit_margin"] == 5.69 and p["bulk_unit_price"] == 16.35
-    assert all(t["unit_price"] == 16.35 for t in p["tiers"])
+    assert p["profit_margin"] == 5.69 and p["bulk_unit_price"] == 18.50
+    assert p["wholesale_unit_price"] == 18.50 and p["negotiation_room"] == 5
+    assert all(t["unit_price"] == 18.50 for t in p["tiers"])
     assert "paid orders honored" in p["vendor_fulfilment"]
-    assert "cost + half profit margin" in p["pricing_rule"]
+    assert "wholesale = cost + $5 negotiation room" in p["pricing_rule"]
+    assert p["cost_floor"] == 13.50 and "never break the cost floor" in p["negotiation"]
     out = wholesale.wholesale_workflow(TEE, [])
     assert "customer pays retail $19.19" in out["inference"]
-    assert "bulk $16.35/unit" in out["inference"]
-    assert "Bulk price $16.35/unit" in out["pitch_draft"]
+    assert "wholesale $18.5/unit" in out["inference"]
+    assert "Wholesale price $18.5/unit" in out["pitch_draft"]
 
 
 def test_profit_unknown_until_cost_known_not_retail():
@@ -40,13 +43,13 @@ def test_profit_unknown_until_cost_known_not_retail():
     assert e["profit"] is None and e["gate"] == "needs cost"
     assert "not profit" in e["profit_basis"]
     known = store.enrich(TEE, 0.10)
-    # 19.19 - 13.50 cost - 1.92 fees = 3.77 (cost-based, not retail)
-    assert known["profit"] == 3.77 and known["gate"] != "free"
+    # profit = retail - cost = 19.19 - 13.50 = 5.69
+    assert known["profit"] == 5.69 and known["gate"] != "free"
 
 
 def test_ui_and_concierge_bulk_profit():
     app = (REPO / "frontend/src/App.jsx").read_text()
-    for needle in ("bulk = Printful cost + half profit margin",
+    for needle in ("wholesale = cost + $5 negotiation room",
                    "Customer pays retail", "Paid orders are honored",
                    "needs cost"):
         assert needle in app

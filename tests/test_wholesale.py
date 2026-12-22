@@ -34,11 +34,11 @@ def test_profile_tiers_cost_unknown_not_guessed():
 
 
 def test_margin_only_with_real_cost():
-    # retail 20, cost 6 -> margin 14, bulk 6+7=13, bulk profit 7
+    # retail 20, cost 6 -> profit 14, wholesale 6+5=11, profit 5
     p = wholesale.product_profile({**TEE, "buy_in": 6})
     assert p["cost_known"] and p["profit_margin"] == 14
-    assert p["bulk_unit_price"] == 13 and p["bulk_profit"] == 7
-    assert p["tiers"][0]["deo_margin"] == 7
+    assert p["bulk_unit_price"] == 11 and p["bulk_profit"] == 5
+    assert p["tiers"][0]["deo_margin"] == 5
     assert p["keystone_display_price"] == 12 and p["display_keystoned"]
 
 

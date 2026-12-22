@@ -140,3 +140,34 @@ handlers.
 - [x] Merge once, one approval, only on Deo's go (Deo go 2026-12-22, merge all but mentor)
 - [ ] Live proof on Deo's machine (+ Printful token in .env, sync)
 - [ ] Reclaim dojo resources + cleanup (only at 100%)
+
+## Wholesale correction batch (2026-12-22, dojo)
+- [x] Cost = Printful.com price (no $5 added to cost); StainlessDeoism
+      sale price keystoned (2x cost shown, below-keystone flagged)
+- [x] Wholesale/sell price = cost + $5 negotiation room — negotiate
+      from there, never break the cost floor; supersedes bulk =
+      cost + half margin everywhere (backend, UI, pitch, inference,
+      concierge); profit = retail - cost; unknown cost honest
+- [x] Denise rendered (data copy only): 195 controls, opened Radiate
+      tee, recorded Printful price $8.50 -> cost $8.50, wholesale
+      $13.50/unit tiers + cost-floor wording read back, 0 page
+      errors; screenshot your_files/deoshop-wholesale-correction/
+- [x] Targeted 20 + full suite zero regression (147 passed), build ok
+- [ ] Merge once, one approval, only on Deo's go (go given 2026-12-22)
+- [ ] Live proof on Deo's machine
+- [ ] Reclaim dojo resources + cleanup (only at 100%)
+
+## Simplify UI batch (2026-12-22, same dojo batch)
+- [x] One workflow per page: only the active step open; inactive
+      steps minimized to compact bars, tap to open
+- [x] Concierge task timeline rendered: heard -> understood ->
+      worked -> next nodes lit per command, reply read back
+- [x] Denise rendered (data copy): 195 controls, 1 active + 2
+      minimized, "where am i" timeline 4 lit nodes, concierge
+      "next" opened Step 2 (still 1 active/2 minimized), 0 page
+      errors; screenshot your_files/deoshop-wholesale-correction/
+      denise-one-workflow-timeline.png
+- [x] Full suite zero regression (148 passed), frontend build ok
+- [ ] Merge once with wholesale correction, only on Deo's go (given)
+- [ ] Live proof on Deo's machine
+- [ ] Reclaim dojo resources + cleanup (only at 100%)

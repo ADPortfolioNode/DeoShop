@@ -416,3 +416,15 @@ input:focus, select:focus, textarea:focus {
   .guide-step { min-height: 76px; padding: 10px 4px; font-size: 14px; }
   .guide-next { flex-basis: 100%; order: -1; }
 }
+
+/* One workflow per page: inactive steps minimized (Deo 2026-12-22) */
+.step-minimized { padding: 6px 14px; opacity: .75; }
+.step-minimized .step-head { font-size: 16px; padding: 8px 10px; margin-bottom: 0; }
+.step-active .step-head { border-color: var(--paper); }
+.concierge-timeline { list-style: none; padding: 0; margin: 10px 0 0; }
+.timeline-task { display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
+  padding: 8px 0; border-top: 1px solid rgba(255,255,255,.15); }
+.timeline-nodes { display: inline-flex; gap: 4px; }
+.timeline-node { font-size: 12px; padding: 2px 8px; border-radius: 999px;
+  border: 1px solid rgba(255,255,255,.35); opacity: .45; }
+.timeline-node.lit { opacity: 1; background: #16a34a; color: #fff; border-color: #16a34a; }

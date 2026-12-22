@@ -1,5 +1,5 @@
-"""Deo 2026-12-21: Printful is vendor; buy-in = base cost + $5
-customization. Exact variant mapping needs his token — no guessed
+"""Printful is vendor; cost = Printful.com price; wholesale =
+cost + $5 negotiation room (correction 2026-12-22). Exact variant mapping needs his token — no guessed
 costs from titles, margin recalculates only from recorded cost."""
 import copy
 import subprocess
@@ -25,20 +25,20 @@ def test_no_token_honest_unknown_nothing_fetched():
     assert "never guessed" in out["plain"]
 
 
-def test_manual_base_plus_five_recalcs_margin():
+def test_manual_printful_price_is_cost_wholesale_plus_five():
     item = copy.deepcopy(TEE)
     b = printful.record_manual_base_cost(item, 8.50)
-    assert b["buy_in"] == 13.50 and b["customization_fee"] == 5
-    assert item["buy_in"] == 13.50 and item["meta"]["cost_known"] is True
+    assert b["buy_in"] == 8.50 and b["wholesale_price"] == 13.50
+    assert item["buy_in"] == 8.50 and item["meta"]["cost_known"] is True
     p = wholesale.product_profile(item)
-    assert p["cost_known"] and p["retail_margin"] == 5.69
+    assert p["cost_known"] and p["retail_margin"] == 10.69
     assert p["printful_cost"]["badge"] == "PRINTFUL COST RECORDED BY HAND"
-    # Deo 2026-12-22: bulk = cost 13.50 + half margin 5.69/2 = 16.35
-    assert p["bulk_unit_price"] == 16.35 and p["bulk_profit"] == 2.85
-    assert p["tiers"][0]["deo_margin"] == 2.85 and p["tiers"][0]["viable"] is True
+    # wholesale = cost 8.50 + $5 negotiation room = 13.50
+    assert p["bulk_unit_price"] == 13.50 and p["bulk_profit"] == 5
+    assert p["tiers"][0]["deo_margin"] == 5 and p["tiers"][0]["viable"] is True
 
 
-def test_api_sync_exact_match_highest_variant_plus_five():
+def test_api_sync_exact_match_highest_variant_is_cost():
     items = [copy.deepcopy(TEE),
              {**copy.deepcopy(TEE), "id": "sd-2", "title": "Other Hoodie",
               "meta": {"source_system": "stainlessdeoism", "store_product_id": 2}}]
@@ -65,16 +65,17 @@ def test_api_sync_exact_match_highest_variant_plus_five():
                               fetcher=fetcher, save=False)
     assert out["matched"] == 1 and out["unmatched_items"] == 1
     assert out["unmatched_printful"][0]["name"] == "Not Deo Product"
-    assert items[0]["buy_in"] == 15.00  # highest variant 10 + $5
+    assert items[0]["buy_in"] == 10.00  # cost = highest Printful.com price
     b = printful.cost_breakdown(items[0])
-    assert (b["base_cost_low"], b["base_cost_high"], b["buy_in_low"]) == (8.5, 10.0, 13.5)
+    assert (b["base_cost_low"], b["base_cost_high"], b["buy_in_low"]) == (8.5, 10.0, 8.5)
+    assert b["wholesale_price"] == 15.00  # cost + $5 negotiation room
     assert b["badge"] == "PRINTFUL COST SYNCED"
     assert items[1]["buy_in"] == 0  # unmatched stays unknown
 
 
 def test_concierge_and_ui_wiring():
     app = (REPO / "frontend/src/App.jsx").read_text()
-    for needle in ("Sync Printful costs", "Record base + $5",
+    for needle in ("Sync Printful costs", "Record Printful price as cost",
                    "Printful vendor cost", "sync-printful", "printful-cost"):
         assert needle in app
     js = ("import {parseCommand} from './frontend/src/concierge.js';"

@@ -84,3 +84,16 @@ console.log(JSON.stringify(checks));
     assert out.returncode == 0, out.stderr
     checks = json.loads(out.stdout.strip().splitlines()[-1])
     assert all(checks.values()), checks
+
+
+def test_one_workflow_active_step_minimized_inactive_timeline():
+    # One workflow per page, only active step open, inactive minimized,
+    # concierge tasks render on a heard->understood->worked->next timeline.
+    for s in ["one workflow, one active step", "step-minimized", "step-active",
+              "Concierge task timeline", "concierge-timeline", "timelineTask",
+              "setTasks"]:
+        assert s in APP, s
+    for s in [".step-minimized", ".timeline-node.lit", ".concierge-timeline"]:
+        assert s in CSS, s
+    guided = (REPO / "frontend/src/guided.js").read_text()
+    assert "TIMELINE_NODES" in guided and '"heard", "understood", "worked", "next"' in guided
