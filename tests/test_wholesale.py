@@ -22,17 +22,24 @@ BUYERS = [
 def test_profile_tiers_cost_unknown_not_guessed():
     p = wholesale.product_profile(TEE)
     assert p["is_deo_product"] and p["apparel"]
-    assert p["test_wholesale_price"] == 10
+    # Deo 2026-12-22: bulk from cost, never % of retail -> unknown
+    assert p["bulk_unit_price"] is None and p["test_wholesale_price"] is None
+    assert p["customer_price"] == 20 and p["profit_margin"] is None
     assert [t["moq"] for t in p["tiers"]] == [12, 24, 50, 100]
-    assert all(t["deo_margin"] is None for t in p["tiers"])  # cost unknown
+    assert all(t["unit_price"] is None and t["deo_margin"] is None
+               for t in p["tiers"])  # cost unknown
     assert p["cost_known"] is False
     ready = {r["key"]: r["ok"] for r in p["readiness"]}
     assert ready["photos"] and not ready["real_cost"] and not ready["upc_gtin"]
 
 
 def test_margin_only_with_real_cost():
+    # retail 20, cost 6 -> margin 14, bulk 6+7=13, bulk profit 7
     p = wholesale.product_profile({**TEE, "buy_in": 6})
-    assert p["cost_known"] and p["tiers"][0]["deo_margin"] == 4
+    assert p["cost_known"] and p["profit_margin"] == 14
+    assert p["bulk_unit_price"] == 13 and p["bulk_profit"] == 7
+    assert p["tiers"][0]["deo_margin"] == 7
+    assert p["keystone_display_price"] == 12 and p["display_keystoned"]
 
 
 def test_queries_metadata_wholesale_franchise():
