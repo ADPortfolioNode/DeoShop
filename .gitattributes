@@ -1,0 +1,4 @@
+# Shell scripts must keep LF endings on every checkout (incl. Windows
+# Git Bash with core.autocrlf=true): a mangled start.sh dies with a
+# syntax error before the app ever starts.
+*.sh text eol=lf
