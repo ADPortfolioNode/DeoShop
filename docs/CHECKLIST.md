@@ -171,3 +171,45 @@ handlers.
 - [ ] Merge once with wholesale correction, only on Deo's go (given)
 - [ ] Live proof on Deo's machine
 - [ ] Reclaim dojo resources + cleanup (only at 100%)
+
+## Flip-buying resource batch (2026-12-28, dojo)
+- [x] Facebook reel https://www.facebook.com/share/r/1FhBPDHm2g/
+      saved as flip-buying resource, OPEN BY HAND — NOT DECODED
+      (Facebook not connected; no reel content claimed/invented)
+- [x] Buying workflow attached: open by hand -> note item/source/
+      price -> Step 1 search/paste scored -> likely keep checked,
+      cost floor never guessed -> Step 2 select -> Step 3 buyers
+- [x] GET /api/flip-resources + Step 1 card with open-by-hand link
+- [x] Denise check: endpoint 200, badge/link/4 steps read back,
+      built bundle carries card; no flags
+- [x] Targeted 3 + full suite zero regression (151 passed), build ok
+- [ ] Merge once, one approval, only on Deo's separate go
+- [ ] Live proof on Deo's machine
+- [ ] Reclaim dojo resources + cleanup (only at 100%)
+
+## Containers + hub redesign batch (2026-12-28, dojo, accumulates flip resource)
+- [x] Free container APIs integrated: Western Container Sales MCP
+      (delivered prices) + Container Corridor MCP (depot prices),
+      no key/account; parent-child spider GET /api/containers/spider
+      discovers child tools live (2 parents, 16 children live)
+- [x] Containers workflow Step 1: ZIP/size/condition search,
+      delivered vs depot comparison, verdict, workflow steps,
+      concierge "containers <ZIP>" typed=voice=tap
+- [x] Denise live: spider 2/16, search 11423 = 18 offers
+      (western 10 + corridor 8), cheapest delivered 20ft WWT
+      $2,144, delivery check SKU EWR20SCWWT $655/$2,144;
+      flaky-API retry + limit-8 truncation guard; no flags
+- [x] Hub redesign: one spine Find->Rate->Select->Buyers->
+      Pay (PayPal)->Ledger, parent-child API registry by fit,
+      simplifications named; nothing removed
+- [x] PayPal payment: PayPal.Me amount link from Config
+      seller.paypal_me, draft exact-text approval, NOT SENT/
+      NOT PAID, verify in PayPal before shipping; no handle =
+      NEEDS SETUP, no link invented
+- [x] Infographic: your_files/deoshop-hub-infographic/
+      deoshop-hub-infographic.svg
+- [x] Targeted containers+hub tests + full suite zero
+      regression, frontend build ok
+- [ ] Merge once, one approval, only on Deo's separate go
+- [ ] Live proof on Deo's machine (+ PayPal.Me name in Config)
+- [ ] Reclaim dojo resources + cleanup (only at 100%)

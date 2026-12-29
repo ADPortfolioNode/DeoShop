@@ -13,7 +13,7 @@ from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from . import audit_ledger, buyermatch, itemsearch, printful, wholesale, deliverable, flipcart, govauctions, hustle, resale, retail_apis, salepoints, scoring, sources as source_adapters, store, trends, workflow
+from . import audit_ledger, buyermatch, containers, flip_resources, hub, itemsearch, printful, wholesale, deliverable, flipcart, govauctions, hustle, resale, retail_apis, salepoints, scoring, sources as source_adapters, store, trends, workflow
 from .repository import BuyerRepository, ConfigRepository, ItemRepository, SearchRepository
 
 items_repo = ItemRepository()
@@ -735,6 +735,93 @@ class GovAuctionSearchIn(BaseModel):
     zip_code: str = ""
     radius_miles: int | None = None
     max_bid: float | None = None
+
+
+@app.get("/api/flip-resources")
+def flip_resources_list():
+    """Flip-buying resources Deo sent in — open by hand, honest."""
+    return flip_resources.flip_resources()
+
+
+# --- Shipping containers (Deo 2026-12-28) ---
+# Free MCP APIs (Western Container Sales + Container Corridor),
+# spidered parent-child: parents are the APIs, children their tools.
+# No key, no account. Delivered vs depot prices never conflated.
+
+
+@app.get("/api/containers/spider")
+def containers_spider():
+    """Parent-child spider: each free API and its child tools."""
+    return containers.spider()
+
+
+class ContainerSearchIn(BaseModel):
+    zip_code: str
+    size: str = ""
+    condition: str = "any"
+    max_price: float | None = None
+
+
+@app.post("/api/containers/search")
+def containers_search(body: ContainerSearchIn):
+    try:
+        result = containers.search_containers(
+            body.zip_code, size=body.size.strip(),
+            condition=body.condition.strip() or "any",
+            max_price=body.max_price)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    audit_ledger.record("user", "containers_searched", "containers",
+                        result["zip_code"],
+                        detail={"offers": result["count"],
+                                "counts": result["counts_by_source"],
+                                "status": result["status"]})
+    return result
+
+
+class ContainerDeliveryIn(BaseModel):
+    zip_code: str
+    sku: str
+
+
+@app.post("/api/containers/delivery")
+def containers_delivery(body: ContainerDeliveryIn):
+    try:
+        return containers.check_delivery(body.zip_code, body.sku)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+# --- Hub: one buy/sell spine + PayPal payment (Deo 2026-12-28) ---
+# Find -> Rate -> Select -> Buyers -> Pay (PayPal.Me) -> Ledger.
+# Parent-child API registry; payment link built, never sent/paid here.
+
+
+@app.get("/api/hub")
+def hub_view():
+    return hub.hub(config_repo.get())
+
+
+class PaymentLinkIn(BaseModel):
+    amount: float | None = None
+    label: str = ""
+
+
+@app.post("/api/hub/payment-link")
+def hub_payment_link(body: PaymentLinkIn):
+    seller = config_repo.get().get("seller") or {}
+    try:
+        result = hub.payment_link(seller.get("paypal_me", ""),
+                                  amount=body.amount,
+                                  label=body.label.strip())
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    audit_ledger.record("user", "payment_link_built", "hub",
+                        body.label.strip() or "payment",
+                        detail={"ready": result["ready"],
+                                "amount": body.amount,
+                                "sent": False, "paid": False})
+    return result
 
 
 @app.get("/api/govauctions/status")

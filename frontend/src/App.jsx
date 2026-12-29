@@ -622,6 +622,8 @@ function ConfigView({ config, onSaved }) {
       <label>LinkedIn<input value={draft.seller.linkedin || ""} onChange={(e) => setSeller("linkedin", e.target.value)} /></label>
       <label>GitHub<input value={draft.seller.github || ""} onChange={(e) => setSeller("github", e.target.value)} /></label>
       <label>Website<input value={draft.seller.website || ""} onChange={(e) => setSeller("website", e.target.value)} /></label>
+      <label>PayPal.Me name (for payment links — claim free at paypal.me)
+        <input value={draft.seller.paypal_me || ""} onChange={(e) => setSeller("paypal_me", e.target.value)} placeholder="YourPayPalMeName" /></label>
       <h3>Your store — StainlessDeoism.biz</h3>
       <label className="check">
         <input type="checkbox" checked={draft.stainless?.autoload !== false}
@@ -1042,6 +1044,80 @@ function DeliverableFind({ onOpen, onChanged }) {
    purchase: bulk purchasers, merchants, marketplace/wanted channels,
    buyers on file. Automated or confirm mode; drafts prepared,
    nothing sent without exact-text approval. */
+/* --- Money hub (Deo 2026-12-28): one spine, PayPal payment ---
+   Find -> Rate -> Select -> Buyers -> Pay -> Ledger. Payment link
+   built from Config PayPal.Me name; never sent/paid here. */
+function MoneyHub() {
+  const [hub, setHub] = useState(null);
+  const [amount, setAmount] = useState("");
+  const [label, setLabel] = useState("");
+  const [pay, setPay] = useState(null);
+  const [msg, setMsg] = useState("");
+  useEffect(() => { api("/api/hub").then(setHub).catch(() => setHub(null)); }, []);
+  const build = async (amt) => {
+    try {
+      const res = await api("/api/hub/payment-link", {
+        method: "POST",
+        body: JSON.stringify({ amount: amt ?? (amount ? Number(amount) : null), label }),
+      });
+      setPay(res); setMsg(res.plain);
+    } catch (e) { setMsg("Payment link could not build: " + e.message); }
+  };
+  useEffect(() => {
+    const onCmd = (e) => { if (e.detail?.amount) { setAmount(String(e.detail.amount)); build(e.detail.amount); } };
+    window.addEventListener("deoshop:paylink", onCmd);
+    return () => window.removeEventListener("deoshop:paylink", onCmd);
+  }, [label]);
+  if (!hub) return null;
+  return (
+    <section className="workflow-search money-hub" aria-label="Money hub buy sell spine and PayPal payment">
+      <h3>💰 Money hub — one spine: {hub.spine.map((s) => s.label).join(" → ")}</h3>
+      <p className="concierge">{hub.money_rule}</p>
+      <ol className="workflow-steps">{hub.spine.map((s, i) => (
+        <li key={s.key} className="workflow-step working">
+          <span className="step-mark">{i + 1}</span>
+          <span><b>{s.label}</b><span className="card-sub"> — {s.plain}</span></span>
+        </li>
+      ))}</ol>
+      <details>
+        <summary>APIs by fit — parent → children ({hub.api_count} parents, {hub.child_count} children)</summary>
+        <div className="cards">{hub.apis.map((a) => (
+          <div className="buyer-card" key={a.parent}>
+            <b>{a.parent}</b> <span className="badge">{a.badge}</span>
+            <p className="card-sub">{a.fit} · {a.access}</p>
+            <p className="card-sub">{a.why}</p>
+            <p className="card-sub">Children: {a.children.join(", ")}</p>
+          </div>
+        ))}</div>
+      </details>
+      <h4>PayPal payment link</h4>
+      <p className="muted">{hub.payment.plain}</p>
+      <div className="workflow-row">
+        <label className="workflow-query">Amount ($)
+          <input type="number" inputMode="decimal" value={amount}
+            onChange={(e) => setAmount(e.target.value)} placeholder="25"
+            aria-label="PayPal amount" />
+        </label>
+        <label className="workflow-query">What it pays for
+          <input value={label} onChange={(e) => setLabel(e.target.value)}
+            placeholder="Container deposit" aria-label="Payment label" />
+        </label>
+        <button className="btn primary workflow-go" onClick={() => build()}>
+          Build PayPal payment link</button>
+      </div>
+      {msg && <p className="concierge" aria-live="polite">{msg}</p>}
+      {pay?.ready && (
+        <div>
+          <p><span className="badge">{pay.status}</span>{" "}
+            <a href={pay.url} target="_blank" rel="noreferrer">{pay.url} ↗</a></p>
+          <pre className="draft">{pay.draft}</pre>
+          <p className="muted">Draft only — send with your exact-text approval; verify payment in PayPal before shipping.</p>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function FlipCart({ onOpen, refreshKey }) {
   const [cart, setCart] = useState(null);
   const [msg, setMsg] = useState("");
@@ -1418,6 +1494,169 @@ function ProductLoader({ count, onLoaded }) {
   );
 }
 
+/* --- Flip-buying resources (Deo 2026-12-28) ---
+   Leads Deo sends in, worked by hand. The Facebook reel is NOT
+   decoded (Facebook not connected) — nothing in it is claimed. */
+function FlipBuyingResources() {
+  const [data, setData] = useState(null);
+  useEffect(() => {
+    api("/api/flip-resources").then(setData).catch(() => setData(null));
+  }, []);
+  if (!data || !data.resources?.length) return null;
+  return (
+    <section className="workflow-search flip-resources" aria-label="Flip buying resources">
+      <h3>🎬 Flip buying resources — leads to work by hand</h3>
+      <p className="concierge">{data.note}</p>
+      <div className="cards">{data.resources.map((r) => (
+        <div className="buyer-card" key={r.key}>
+          <b>{r.title}</b>
+          <p><span className="badge">{r.badge}</span></p>
+          <p>{r.note}</p>
+          <ol>{r.workflow.map((step, i) => <li key={i}>{step}</li>)}</ol>
+          <a className="btn" href={r.url} target="_blank" rel="noreferrer">
+            Open resource by hand ↗</a>
+        </div>
+      ))}</div>
+    </section>
+  );
+}
+
+/* --- Shipping containers (Deo 2026-12-28) ---
+   Free MCP APIs, spidered parent-child: Western Container Sales
+   (delivered prices) + Container Corridor (depot prices).
+   No key, no account; delivery/resale never guessed. */
+function ShippingContainers() {
+  const [zip, setZip] = useState("11423");
+  const [size, setSize] = useState("");
+  const [condition, setCondition] = useState("any");
+  const [status, setStatus] = useState("Shipping containers from two free APIs — enter the delivery ZIP, compare delivered vs depot prices, check the box by hand before money moves.");
+  const [result, setResult] = useState(null);
+  const [spider, setSpider] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const search = async (zipArg) => {
+    const z = (zipArg || zip).trim();
+    if (!/^\d{5}$/.test(z)) { setStatus("Enter a 5-digit delivery ZIP first."); return; }
+    setBusy(true); setStatus("Asking both free container APIs for ZIP " + z + "…");
+    try {
+      const res = await api("/api/containers/search", {
+        method: "POST",
+        body: JSON.stringify({ zip_code: z, size, condition }),
+      });
+      setResult(res);
+      setStatus(res.verdict);
+    } catch (e) {
+      setStatus("Container search could not finish: " + e.message);
+    } finally { setBusy(false); }
+  };
+  const walkSpider = async () => {
+    setBusy(true);
+    try {
+      const res = await api("/api/containers/spider");
+      setSpider(res);
+      setStatus(res.parent_count + " parent APIs, " + res.child_count +
+        " child tools discovered live. " + res.note);
+    } catch (e) {
+      setStatus("Spider could not walk the APIs: " + e.message);
+    } finally { setBusy(false); }
+  };
+  useEffect(() => {
+    const onCmd = (e) => { if (e.detail?.zip) { setZip(e.detail.zip); search(e.detail.zip); } };
+    window.addEventListener("deoshop:containers", onCmd);
+    return () => window.removeEventListener("deoshop:containers", onCmd);
+  }, [size, condition]);
+  return (
+    <section className="workflow-search shipping-containers" aria-label="Shipping containers for sale">
+      <h3>📦 Shipping containers — free APIs, delivered vs depot</h3>
+      <p className="concierge" aria-live="polite">{status}</p>
+      <div className="workflow-row">
+        <label className="workflow-query">Delivery ZIP
+          <input value={zip} onChange={(e) => setZip(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") search(); }}
+            placeholder="11423" aria-label="Container delivery ZIP" />
+        </label>
+        <label className="workflow-query">Size
+          <select value={size} onChange={(e) => setSize(e.target.value)} aria-label="Container size">
+            <option value="">Any size</option>
+            <option value="20">20 ft</option>
+            <option value="40">40 ft</option>
+            <option value="40HC">40 ft high cube</option>
+            <option value="10">10 ft</option>
+          </select>
+        </label>
+        <label className="workflow-query">Condition
+          <select value={condition} onChange={(e) => setCondition(e.target.value)} aria-label="Container condition">
+            <option value="any">Any condition</option>
+            <option value="used">Used</option>
+            <option value="new">New / one-trip</option>
+            <option value="cargo-worthy">Cargo-worthy</option>
+            <option value="wind-watertight">Wind &amp; watertight</option>
+            <option value="as-is">As-is</option>
+          </select>
+        </label>
+        <button className="btn primary workflow-go" onClick={() => search()} disabled={busy}>
+          {busy ? "Working…" : "Search containers"}</button>
+        <button className="btn workflow-go" onClick={walkSpider} disabled={busy}>
+          🕷 Spider APIs (parent → child)</button>
+      </div>
+      {spider && (
+        <div className="cards">{spider.parents.map((p) => (
+          <div className="buyer-card" key={p.key}>
+            <b>{p.label}</b> <span className="badge">{p.status}</span>
+            <p className="card-sub">Parent API · free, no key · {p.child_count} child tools</p>
+            <ul>{p.children.map((c) => (
+              <li key={c.name}><b>{c.name}</b>
+                {c.required.length > 0 && <> — needs {c.required.join(", ")}</>}
+                {c.read_only && <> · read-only</>}</li>
+            ))}</ul>
+            {p.error && <p className="card-sub">{p.error}</p>}
+          </div>
+        ))}</div>
+      )}
+      {result && (
+        <div>
+          <p className="muted">{result.count} offers for {result.zip_code} ·{" "}
+            {Object.entries(result.counts_by_source).map(([k, v]) => k + " " + v).join(" · ")}
+            {result.corridor_meta?.matching_units != null &&
+              <> · Container Corridor matching units {result.corridor_meta.matching_units}
+              {result.corridor_meta.stock_updated &&
+                " (stock updated " + result.corridor_meta.stock_updated + ")"}</>}
+          </p>
+          {Object.entries(result.status).filter(([, v]) => v !== "ok").map(([k, v]) => (
+            <p className="muted" key={k}>{k}: {v}</p>
+          ))}
+          <div className="cards">{result.offers.map((o, i) => (
+            <article className="buyer-card salepoint-card" key={(o.sku || o.url) + i}>
+              {o.photo && <img src={o.photo} alt="" style={{ maxWidth: "100%" }} />}
+              <b>{o.title}</b>{" "}
+              <span className="gate gate-review">{o.source_label}</span>
+              <p className="card-sub">
+                {o.delivered_price != null
+                  ? <>Delivered {money(o.delivered_price)}
+                      {o.container_price != null && <> · container {money(o.container_price)}</>}</>
+                  : <>At depot {money(o.price_at_depot)} · delivery quoted by hand</>}
+                {o.depot && <> · {o.depot}</>}
+                {o.sku && <> · SKU {o.sku}</>}
+                {o.qty != null && <> · qty {o.qty}</>}
+                {o.available && o.available !== true && <> · {o.available}</>}
+              </p>
+              <p className="card-sub">{o.delivery_note}</p>
+              <a className="btn" href={o.url} target="_blank" rel="noreferrer">
+                Open at {o.source_label} ↗</a>
+              {o.delivered_url && (
+                <a className="btn" href={o.delivered_url} target="_blank" rel="noreferrer">
+                  Get delivered price ↗</a>
+              )}
+            </article>
+          ))}</div>
+          {result.rental_note && <p className="muted">Rent offers: {result.rental_note}</p>}
+          <ol>{result.workflow.map((step, i) => <li key={i}>{step}</li>)}</ol>
+          <p className="muted">{result.note}</p>
+        </div>
+      )}
+    </section>
+  );
+}
+
 /* --- Government auctions purchase side (Deo 2026-12-20) ---
    GovAuctions/GSA surplus lots in Find items: live lots, sold
    comps, likely keep, plain bid ceiling, Trends cardinal.
@@ -1613,6 +1852,14 @@ function WorkflowHome({ dash, error, onOpen, onAdd, onLoaded }) {
       case "simple-view": setShowMore(false); say("Simple view — big buttons and the progress bar only."); break;
       case "step": setStep(c.step); say("Step " + c.step + " open."); break;
       case "find-buyers": await findBuyers(); say("Selected added to flip cart, Step 3 buyers open."); break;
+      case "containers": setStep(1);
+        setTimeout(() => window.dispatchEvent(new CustomEvent("deoshop:containers", { detail: { zip: c.zip } })), 350);
+        say("Shipping containers for ZIP " + c.zip + " — both free APIs, delivered vs depot prices in Step 1."); break;
+      case "hub": setStep(3); say("Money hub in Step 3: Find, Rate, Select, Buyers, Pay by PayPal, Ledger."); break;
+      case "paylink": setStep(3);
+        if (c.amount) setTimeout(() => window.dispatchEvent(new CustomEvent("deoshop:paylink", { detail: { amount: c.amount } })), 350);
+        say(c.amount ? "Building PayPal payment link for $" + c.amount + " in the Money hub — draft only, verify in PayPal before shipping."
+                     : "Money hub open in Step 3 — enter the amount to build a PayPal payment link."); break;
       case "buyer-match": { const it = items.find((i) => i.id === c.id); if (it) onOpen(it); say("Searching buyers for " + c.title + " from its metadata — who's looking, wholesale, marketplace."); } break;
       case "chat": say(c.reply); break;
       case "sync-printful": try { const r = await api("/api/printful/sync-costs", { method: "POST" }); say(r.plain || r.badge); } catch (e) { say("Printful sync failed: " + e.message); } break;
@@ -1751,6 +1998,8 @@ function WorkflowHome({ dash, error, onOpen, onAdd, onLoaded }) {
         {step === 1 && (<div>
           <ItemSourceSearch onOpen={onOpen} items={dash.items} />
           <ProductLoader count={dash.items.length} onLoaded={onLoaded} />
+          <FlipBuyingResources />
+          <ShippingContainers />
           <GovAuctions />
           <h3>Your products — tap one, then Step 2 finds its buyers</h3>
           {dash.items.length === 0 ? (
@@ -1818,6 +2067,7 @@ function WorkflowHome({ dash, error, onOpen, onAdd, onLoaded }) {
             and DeoShop finds people looking to purchase it — retail buyers,
             wholesale and bulk purchasers, and merchants looking for products.
             Outreach is drafted for you and never sent without your approval.</p>
+          <MoneyHub />
           <FlipCart onOpen={onOpen} refreshKey={cartKey} />
           {showMore && <SalepointsTab />}
           <button className="btn" onClick={() => setStep(2)}>← Back to Step 2: Select items</button>
