@@ -41,6 +41,9 @@ DEFAULT_CONFIG = {
         "linkedin": "https://www.linkedin.com/in/anthony-d-aidev",
         "github": "https://github.com/ADPortfolioNode",
         "website": "https://stainlessdeoism.biz",
+        # PayPal.Me handle for payment links (claim free at
+        # paypal.me); empty = no link invented.
+        "paypal_me": "",
     },
 }
 

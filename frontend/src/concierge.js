@@ -10,7 +10,7 @@ export const CONCIERGE_HELP =
   "“go to step 2”, “select all”, “select none”, “select <product words>”, " +
   "“add selected to flip cart”, “find buyers”, “filter source Poshmark”, " +
   "“all sources”, “search lens”, “clear filters”, “free only”, " +
-  "“prepare flip”, “confirm flip”, “open <product words>”, “who's looking for <product>”, “find buyers for <product>”, “wholesale outlets for <product>”, “wholesale buyers for <product>”, “franchise buyers for <product>”, “printful cost for <product>”, “bulk price for <product>”, “profit for <product>”, “sync printful costs”.";
+  "“prepare flip”, “confirm flip”, “open <product words>”, “who's looking for <product>”, “find buyers for <product>”, “wholesale outlets for <product>”, “wholesale buyers for <product>”, “franchise buyers for <product>”, “printful cost for <product>”, “bulk price for <product>”, “profit for <product>”, “sync printful costs”, “containers 11423”.";
 
 const clean = (t) => String(t || "").toLowerCase().replace(/[“”"'.!?]/g, " ").replace(/\s+/g, " ").trim();
 
@@ -31,6 +31,11 @@ export function parseCommand(text, items = [], sources = []) {
   let m = t.match(/(?:go to |open |show )?step ([123])\b/);
   if (m) return { action: "step", step: Number(m[1]) };
   if (/^(sync printful costs|printful sync|sync printful|get printful costs)$/.test(t)) return { action: "sync-printful" };
+  m = t.match(/^(?:shipping )?containers?(?: for sale)?(?: near| in| zip)? ?(\d{5})?$/);
+  if (m) return { action: "containers", zip: m[1] || "11423" };
+  m = t.match(/^(?:paypal|pay link|payment link)(?: for)? ?\$?(\d+(?:\.\d{1,2})?)?$/);
+  if (m) return { action: "paylink", amount: m[1] ? Number(m[1]) : null };
+  if (/^(money hub|hub|make money)$/.test(t)) return { action: "hub" };
   m = t.match(/^(?:printful cost for|buy in for|my cost for|vendor cost for|bulk price for|bulk for|profit for|margin for) (.+)$/);
   if (m) { const words=m[1].split(" "); const hit=items.find((i)=>words.every((w)=>clean(i.title).includes(w)||clean(i.category).includes(w)||(i.tags||[]).some((x)=>clean(x).includes(w))));
     return hit ? {action:"printful-cost",id:hit.id,title:hit.title} : {action:"search",query:m[1]}; }
