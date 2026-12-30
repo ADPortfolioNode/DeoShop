@@ -1782,6 +1782,10 @@ function WorkflowHome({ dash, error, onOpen, onAdd, onLoaded }) {
   // first; secondary find tools hide behind "More tools" until tapped.
   const [showMore, setShowMore] = useState(false);
   const [tasks, setTasks] = useState([]); // concierge task timeline
+  const [parked, setParked] = useState(() => {
+    try { return JSON.parse(localStorage.getItem("deoshop-parked") || "[]"); }
+    catch { return []; }
+  });
   const toggleSel = (id) => setSelected((cur) =>
     cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]);
   const cat = useCatalog(dash ? dash.items : []);
@@ -1862,6 +1866,15 @@ function WorkflowHome({ dash, error, onOpen, onAdd, onLoaded }) {
                      : "Money hub open in Step 3 — enter the amount to build a PayPal payment link."); break;
       case "buyer-match": { const it = items.find((i) => i.id === c.id); if (it) onOpen(it); say("Searching buyers for " + c.title + " from its metadata — who's looking, wholesale, marketplace."); } break;
       case "chat": say(c.reply); break;
+      case "park": { const nextParked = [...parked, c.thought];
+        setParked(nextParked);
+        try { localStorage.setItem("deoshop-parked", JSON.stringify(nextParked)); } catch {}
+        say("Parked: “" + c.thought + "” — " + nextParked.length + " parked. Say recall any time; back to Step " + step + "."); } break;
+      case "recall": say(parked.length
+        ? "Parked thoughts (" + parked.length + "): " + parked.join(" · ") + ". Next: tap Next or say where am I."
+        : "Nothing parked yet. Say park <thought> and I will hold it."); break;
+      case "search-ask": setStep(1);
+        say("Search what? Type the product words after search — I will not guess a target."); break;
       case "sync-printful": try { const r = await api("/api/printful/sync-costs", { method: "POST" }); say(r.plain || r.badge); } catch (e) { say("Printful sync failed: " + e.message); } break;
       case "printful-cost": { const it = items.find((i) => i.id === c.id); if (it) onOpen(it); say("Printful cost for " + c.title + " — cost is the Printful.com price, sale price is keystoned, wholesale is cost + $5 negotiation room, and profit is retail minus cost. Paid orders are honored by Printful vendor fulfilment. Unknown cost stays unknown until token sync or Printful price recorded."); } break;
       case "wholesale-match": { const it = items.find((i) => i.id === c.id); if (it) onOpen(it); say("Wholesale & franchise workflow for " + c.title + " — high-probability channels, price tiers, pitch draft. Nothing sent."); } break;
@@ -1884,7 +1897,7 @@ function WorkflowHome({ dash, error, onOpen, onAdd, onLoaded }) {
         setCartKey((k) => k + 1); setStep(3); say("Confirmed — drafts still need your exact-text approval."); }
         catch (e) { say("Confirm failed: " + e.message); } break;
       case "open": { const it = items.find((i) => i.id === c.id); if (it) onOpen(it); say("Opened " + c.title + "."); } break;
-      default: say("Didn't catch that. " + CONCIERGE_HELP);
+      default: say("Honest none — I did not catch that, and I will not guess. Next step: " + CONCIERGE_HELP);
     }
     // Timeline: heard -> understood -> worked -> next, lit per task.
     setTasks((cur) => [timelineTask(text, c.action, lastMsg, step), ...cur].slice(0, 6));
@@ -1981,7 +1994,7 @@ function WorkflowHome({ dash, error, onOpen, onAdd, onLoaded }) {
                     <span key={n.node} className={"timeline-node" + (n.lit ? " lit" : "")}>{n.node}</span>
                   ))}
                 </span>
-                <span>“{t.text}” → {t.action} — {t.reply}</span>
+                <span><b>{t.clone}</b>: “{t.text}” → {t.action} — {t.reply}</span>
               </li>
             ))}
           </ol>

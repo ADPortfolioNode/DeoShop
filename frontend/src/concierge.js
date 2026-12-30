@@ -10,7 +10,7 @@ export const CONCIERGE_HELP =
   "“go to step 2”, “select all”, “select none”, “select <product words>”, " +
   "“add selected to flip cart”, “find buyers”, “filter source Poshmark”, " +
   "“all sources”, “search lens”, “clear filters”, “free only”, " +
-  "“prepare flip”, “confirm flip”, “open <product words>”, “who's looking for <product>”, “find buyers for <product>”, “wholesale outlets for <product>”, “wholesale buyers for <product>”, “franchise buyers for <product>”, “printful cost for <product>”, “bulk price for <product>”, “profit for <product>”, “sync printful costs”, “containers 11423”.";
+  "“prepare flip”, “confirm flip”, “who are you”, “park <thought>”, “recall”, “what was i doing”, “open <product words>”, “who's looking for <product>”, “find buyers for <product>”, “wholesale outlets for <product>”, “wholesale buyers for <product>”, “franchise buyers for <product>”, “printful cost for <product>”, “bulk price for <product>”, “profit for <product>”, “sync printful costs”, “containers 11423”.";
 
 const clean = (t) => String(t || "").toLowerCase().replace(/[“”"'.!?]/g, " ").replace(/\s+/g, " ").trim();
 
@@ -20,6 +20,16 @@ export function parseCommand(text, items = [], sources = []) {
   const t = clean(text);
   if (!t) return { action: "unknown", heard: t };
   if (/^(help|what can you do|commands)$/.test(t)) return { action: "help" };
+  // Chat inspection (NEXT_TOUCH 9): one concierge identity, park +
+  // recall, distraction recovery, empty search asks never guesses.
+  if (/^(who are you|your name|identify yourself)$/.test(t))
+    return { action: "chat", reply: "I am the DeoShop concierge — one concierge for this retail shop. My clones report to me and I boil it down to one answer. Next: say where am I, or tap Next." };
+  let park = String(text || "").match(/^\s*park\s+(.+)$/i);
+  if (park) return { action: "park", thought: park[1].trim() };
+  if (/^(recall|parked|my parked thoughts|what did i park)$/.test(t)) return { action: "recall" };
+  if (/^(what was i doing|i m lost|im lost|lost|resume|where was i)$/.test(t)) return { action: "progress" };
+  if (/^(search|find)$/.test(t)) return { action: "search-ask" };
+  if (/^and free( only)?$/.test(t)) return { action: "free-only" };
   if (/^(hi|hello|hey|how are you|thanks|thank you)$/.test(t)) return { action: "chat", reply: "Hi Deo — friendly concierge here. Ask me who's looking for an item, say find buyers, or wholesale buyers for a product — I match items to buyers, wholesalers and franchise buyers from their metadata." };
   // Guided UI (Deo 2026-12-21): buttons + progress bar. Voice/typed
   // "next"/"back" run the exact big-button handlers in App.jsx.

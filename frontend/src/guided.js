@@ -64,11 +64,20 @@ export function backAction({ step = 1 } = {}) {
 // Concierge task timeline (Deo 2026-12-22): every command lights
 // heard -> understood -> worked -> next, rendered in the page.
 export const TIMELINE_NODES = ["heard", "understood", "worked", "next"];
+// Clone task names: exactly 5 characters (NEXT_TOUCH 10), derived
+// from the task so the thread can be followed at a glance.
+export function cloneName(task) {
+  const words = String(task || "").toLowerCase().match(/[a-z0-9]+/g) || [];
+  let letters = words.map((w) => w[0]).join("");
+  if (letters.length < 4 && words[0]) letters += words[0].slice(1);
+  return (letters.toUpperCase() + "SHOP").slice(0, 4) + "1";
+}
 export function timelineTask(text, action, reply, step) {
   return {
+    clone: cloneName(action && action !== "unknown" ? action : text),
     text: String(text || ""), action: action || "unknown",
     reply: reply || "", step,
     nodes: TIMELINE_NODES.map((n) => ({ node: n, lit: true })),
-    plain: `Heard "${text}" -> understood ${action} -> worked -> next: step ${step}`,
+    plain: `${cloneName(action && action !== "unknown" ? action : text)}: heard "${text}" -> understood ${action} -> worked -> next: step ${step}`,
   };
 }
