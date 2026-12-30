@@ -91,6 +91,12 @@ Backend :5009, frontend :3009 by default; both bump +1 (up to +50) when a
 port is held by another app. A stale DeoShop server is stopped instead and
 the port is kept. Data lives in `data/` as JSON — first run reads the
 labelled demo seed in `data/seed/`; your real finds replace it.
+Verbose PocketPro start: numbered [step N] lines before every phase.
+Servers bind 0.0.0.0 (Compose publishes bare ports); the printed
+network WiFi link http://LAN-IP:PORT is PRIMARY (share it on the same
+WiFi), the identity-probed http://127.0.0.1:PORT link second. The
+loopback name is never printed. Busy port = plain busy + next port,
+nothing else stopped. LAN_IP=x.x.x.x overrides LAN detection.
 
 ## Test it
 

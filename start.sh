@@ -22,10 +22,26 @@
 # by another app, it bumps +1 (up to +50) and the stack still starts; a
 # stale DeoShop server is stopped instead and the port is kept. Another
 # app is never stopped to free a port.
+# Verbose PocketPro start (NEXT_TOUCH 3+7): a numbered [step N] line
+# before every phase; silent terminal = script did not run. Servers
+# bind 0.0.0.0; the network WiFi link is PRIMARY (share link, printed
+# first), the identity-probed 127.0.0.1 link second. The loopback
+# name is never printed in a link. LAN_IP=x.x.x.x overrides detection.
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
+START_SECONDS=$SECONDS
+step() { echo; echo "[step $1] $2"; }
+echo "================================================="
+echo "DeoShop start — verbose, every step printed"
+echo "================================================="
+echo "  Folder:  $SCRIPT_DIR"
+echo "  Command: ./start.sh $*"
+echo "  Shell:   ${SHELL:-bash} (Git Bash on Windows)"
+echo "  If you see NO output at all, this script did not run:"
+echo "  PowerShell cannot run ./start.sh — use Git Bash."
+step 1 "Reading your options"
 SESSION_FILE="/tmp/deoshop-session.env"
 
 # Bounded runner: run_bounded SECONDS command... (124 = timed out).
@@ -91,6 +107,7 @@ while [ "${#}" -gt 0 ]; do
 done
 
 if [ "${DOWN}" = true ]; then
+    step 2 "Stopping DeoShop (data is kept)"
     echo "Stopping DeoShop (data is kept)..."
     bash "${SCRIPT_DIR}/stop-dev.sh"
     exit 0
@@ -148,24 +165,31 @@ resolve_probe() {
 }
 
 port_free() {
-    # Bind BOTH 0.0.0.0 and 127.0.0.1: Compose publishes 0.0.0.0, and
-    # on Windows a bind to only one can succeed while another app holds
-    # the other — the port reads free here and Compose fails with the
-    # frontend stopped. SO_REUSEADDR only off Windows: there it lets a
-    # second bind succeed over a live holder (false "free"); on POSIX
-    # it stops a TIME_WAIT remnant reading as held.
+    # Bind-test wildcard 0.0.0.0 + 127.0.0.1 + ::1: Compose publishes
+    # 0.0.0.0 (bare port), and on Windows a bind to only one can
+    # succeed while another app holds another — the port reads free
+    # here and Compose fails with the frontend stopped. Any holder
+    # on any of the three = busy, next port. SO_REUSEADDR only off
+    # Windows: there it lets a second bind succeed over a live
+    # holder (false "free"); on POSIX it stops a TIME_WAIT remnant
+    # reading as held. IPv6 simply unavailable is not a holder.
     resolve_probe || return 2
     if [ "${PROBE_MODE}" = "python" ]; then
         run_bounded 5 "${PROBE_PY[@]}" - "$1" <<'PYEOF' 2>/dev/null
 import socket, sys
-for host in ("0.0.0.0", "127.0.0.1"):
-    s = socket.socket()
+for family, host in ((socket.AF_INET, "0.0.0.0"),
+                     (socket.AF_INET, "127.0.0.1"),
+                     (socket.AF_INET6, "::1")):
+    s = socket.socket(family)
     if sys.platform != "win32":
         s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
         s.bind((host, int(sys.argv[1])))
-    except OSError:
-        s.close(); sys.exit(1)
+    except OSError as e:
+        s.close()
+        if family == socket.AF_INET6 and getattr(e, "errno", None) in (97, 99, 10047, 10049):
+            continue
+        sys.exit(1)
     s.close()
 sys.exit(0)
 PYEOF
@@ -173,7 +197,7 @@ PYEOF
     fi
     local ps="powershell.exe"; [ "${PROBE_MODE}" = "pwsh" ] && ps="pwsh"
     run_bounded 10 "${ps}" -NoProfile -NonInteractive -Command \
-        "try { foreach (\$a in @('0.0.0.0','127.0.0.1')) { \$l=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Parse(\$a),$1); \$l.Start(); \$l.Stop() }; exit 0 } catch { exit 1 }" \
+        "try { foreach (\$a in @('0.0.0.0','127.0.0.1','::1')) { \$l=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Parse(\$a),$1); \$l.Start(); \$l.Stop() }; exit 0 } catch { exit 1 }" \
         >/dev/null 2>&1
 }
 
@@ -221,9 +245,9 @@ report_port() {
     if [ "$resolved" != "$base" ]; then
         holder="$(port_holder "$base" 2>/dev/null || true)"
         if [ -n "$holder" ]; then
-            echo "$label port $base held by another app ($holder) — using $resolved." >&2
+            echo "$label port $base is busy — held by another app ($holder) — using next port $resolved. Nothing else was stopped." >&2
         else
-            echo "$label port $base held by another app — using $resolved." >&2
+            echo "$label port $base is busy — held by another app — using next port $resolved. Nothing else was stopped." >&2
         fi
     elif [ "$held_before" = true ]; then
         echo "$label port $base kept (stale DeoShop server stopped)." >&2
@@ -232,12 +256,54 @@ report_port() {
     fi
 }
 
+# LAN IP detection (ipconfig equivalent): LAN_IP / DEOSHOP_LAN_IP
+# override wins; else ask the OS routing table + hostname addresses
+# via the proven Python, prefer private home-network addresses
+# (192.168 > 10 > 172.16-31), never loopback/link-local/CGNAT.
+# Prints nothing when no LAN address exists — honest, no fake link.
+lan_ip() {
+    if [ -n "${LAN_IP:-}" ]; then echo "${LAN_IP}"; return 0; fi
+    if [ -n "${DEOSHOP_LAN_IP:-}" ]; then echo "${DEOSHOP_LAN_IP}"; return 0; fi
+    resolve_probe || return 0
+    if [ "${PROBE_MODE}" != "python" ]; then return 0; fi
+    run_bounded 5 "${PROBE_PY[@]}" - <<'PYEOF' 2>/dev/null
+import socket
+cands = []
+try:
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.connect(("8.8.8.8", 80)); cands.append(s.getsockname()[0]); s.close()
+except OSError:
+    pass
+try:
+    cands += socket.gethostbyname_ex(socket.gethostname())[2]
+except OSError:
+    pass
+def score(ip):
+    p = ip.split(".")
+    if len(p) != 4 or not all(x.isdigit() for x in p): return -1
+    a, b = int(p[0]), int(p[1])
+    if a == 192 and b == 168: return 3
+    if a == 10: return 2
+    if a == 172 and 16 <= b <= 31: return 1
+    return -1
+best = max(cands, key=score, default="")
+if score(best) > 0:
+    print(best)
+PYEOF
+}
+
 docker_works() {
     # Bounded: Docker Desktop stopped/still-starting must not hang here.
     command -v docker >/dev/null 2>&1 || return 1
     run_bounded 15 docker compose version >/dev/null 2>&1 && run_bounded 15 docker info >/dev/null 2>&1
 }
 
+step 2 "Preparing folders and config (values never printed)"
+mkdir -p data
+if [ -f .env ]; then echo "  .env found — keeping it, values not printed.";
+else echo "  No .env — defaults apply; copy .env.example to .env for keys."; fi
+echo "  data/ ready (persistent, never wiped by start)."
+step 3 "Checking the runtime (Docker when it works, else native)"
 # --- Decide mode ---
 if [ "${DOCKER_MODE}" = "docker" ]; then
     docker_works || { echo "ERROR: Docker is not available/running. Run ./start.sh --native instead." >&2; exit 1; }
@@ -248,6 +314,7 @@ fi
 
 # --- Build steps (native only; Docker images carry their own deps) ---
 run_build() {
+    step 4 "Building (long phases stream output — slow, not stuck)"
     local from_scratch="$1"
     if [ "${from_scratch}" = true ] || venv_missing; then
         find_python || { echo "ERROR: No working Python 3 found." >&2; exit 1; }
@@ -279,6 +346,8 @@ if [ "${DOCKER_MODE}" = "native" ]; then
     elif [ "${NO_BUILD}" = false ] && { venv_missing || frontend_missing; }; then
         echo "First run (or missing deps) — building once. Use --no-build to skip this."
         run_build false
+    else
+        step 4 "Build not needed — venv and frontend deps already present"
     fi
     VENV_PY="$(find_venv_python)"
     [ -n "${VENV_PY}" ] || { echo "ERROR: No venv python found. Run ./start.sh --build to create it." >&2; exit 1; }
@@ -289,6 +358,7 @@ fi
 # during the build cannot make the check stale: resolve is immediately
 # before starting. ---
 if [ "${DOCKER_MODE}" = "docker" ]; then
+    step 4 "Building Docker images if asked (slow, not stuck)"
     if [ "${BUILD}" = true ]; then echo "Building the Docker images from scratch (gives up after 30 minutes)...";
         run_bounded 1800 docker compose build --no-cache || { echo "ERROR: Docker build failed or took too long. Is Docker Desktop running? Or run ./start.sh --native." >&2; exit 1; }
     elif [ "${REBUILD}" = true ]; then echo "Building the Docker images (gives up after 15 minutes)...";
@@ -296,6 +366,7 @@ if [ "${DOCKER_MODE}" = "docker" ]; then
     fi
 fi
 
+step 5 "Checking ports (bind-test 0.0.0.0 + 127.0.0.1 + ::1; busy = next port, holder untouched)"
 # --- Stop stale DeoShop servers, then resolve ports ---
 # Probe the requested base ports BEFORE stopping, so the report can tell a
 # stopped own server apart from a foreign holder.
@@ -349,6 +420,7 @@ if [ "${DOCKER_MODE}" = "docker" ]; then
         echo "DEOSHOP_BE_PORT=${BE_PORT}"
         echo "DEOSHOP_FE_PORT=${FE_PORT}"
     } > "${SESSION_FILE}"
+    step 6 "Starting the DeoShop Docker stack (binds 0.0.0.0 for WiFi)"
     echo "Starting the DeoShop Docker stack..."
     # +1 retry: if Docker still says a port is taken (probe/Docker can
     # disagree on Windows, or a holder appeared after the check), bump
@@ -400,7 +472,8 @@ if [ "${DOCKER_MODE}" = "docker" ]; then
         exit 1
     done
 else
-    "${VENV_PY}" -m uvicorn backend.main:app --host 127.0.0.1 --port "${BE_PORT}" > /tmp/deoshop-be.log 2>&1 &
+    step 6 "Starting DeoShop native servers (bind 0.0.0.0 for WiFi)"
+    "${VENV_PY}" -m uvicorn backend.main:app --host 0.0.0.0 --port "${BE_PORT}" > /tmp/deoshop-be.log 2>&1 &
     BE_PID=$!
     echo "${BE_PID}" > /tmp/deoshop-be.pid
     (cd frontend && DEOSHOP_BE_PORT="${BE_PORT}" DEOSHOP_FE_PORT="${FE_PORT}" exec ./node_modules/.bin/vite) > /tmp/deoshop-fe.log 2>&1 &
@@ -417,9 +490,15 @@ fi
 
 # --- Wait for both servers ---
 wait_for() {
-    local url="$1" timeout="$2" tries=0
+    local url="$1" timeout="$2" label="${3:-server}" tries=0
     while [ "$tries" -lt "$timeout" ]; do
-        if curl -s -f --connect-timeout 2 --max-time 3 "$url" >/dev/null 2>&1; then return 0; fi
+        if [ "$tries" -eq 0 ] || [ $((tries % 5)) -eq 0 ]; then
+            echo "  identity check $((tries + 1))/$timeout for $label..."
+        fi
+        if curl -s -f --connect-timeout 2 --max-time 3 "$url" >/dev/null 2>&1; then
+            echo "  $label answered after $((tries + 1)) check(s)."
+            return 0
+        fi
         sleep 1; tries=$((tries + 1))
     done
     return 1
@@ -442,8 +521,9 @@ fail_startup() {
 
 if [ "${TEST_REQUESTED}" = true ]; then BE_TIMEOUT=60; FE_TIMEOUT=30; else BE_TIMEOUT=30; FE_TIMEOUT=15; fi
 
+step 7 "Waiting for DeoShop to answer as itself (identity checks counted)"
 if command -v curl >/dev/null 2>&1; then
-    if ! wait_for "http://127.0.0.1:${BE_PORT}/api/health" "${BE_TIMEOUT}" || ! wait_for "http://127.0.0.1:${FE_PORT}/" "${FE_TIMEOUT}"; then
+    if ! wait_for "http://127.0.0.1:${BE_PORT}/api/health" "${BE_TIMEOUT}" "backend" || ! wait_for "http://127.0.0.1:${FE_PORT}/" "${FE_TIMEOUT}" "frontend"; then
         fail_startup
     fi
     # Pairing check: health THROUGH the frontend proxy must name DeoShop.
@@ -462,13 +542,25 @@ if command -v curl >/dev/null 2>&1; then
 fi
 
 print_success() {
+    step 8 "Identity checked — ready links, network WiFi first"
     echo ""
     echo "================================================="
     echo "DeoShop Started Successfully"
     echo "================================================="
     echo ""
-    echo "  Backend:  http://127.0.0.1:${BE_PORT}/api/health"
-    echo "  Frontend: http://127.0.0.1:${FE_PORT}"
+    local ip; ip="$(lan_ip)"
+    if [ -n "$ip" ]; then
+        if command -v curl >/dev/null 2>&1 && curl -s --connect-timeout 2 --max-time 3 "http://${ip}:${FE_PORT}/api/health" | grep -Eq '"app": ?"DeoShop"'; then
+            echo "  Network (share via WiFi): http://${ip}:${FE_PORT}  (verified answering as DeoShop)"
+        else
+            echo "  Network (share via WiFi): http://${ip}:${FE_PORT}  (if it does not open, allow firewall access for Docker/Python)"
+        fi
+    else
+        echo "  Network (share via WiFi): not available (no LAN address found; local link below still works on this computer)"
+    fi
+    echo "  Local (this computer):    http://127.0.0.1:${FE_PORT}"
+    echo "  Backend health:           http://127.0.0.1:${BE_PORT}/api/health"
+    echo "  Total start time: $((SECONDS - START_SECONDS))s."
     echo ""
     echo "To view logs, run:"
     if [ "${DOCKER_MODE}" = "docker" ]; then echo "  docker compose logs -f";

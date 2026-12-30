@@ -213,3 +213,33 @@ handlers.
 - [ ] Merge once, one approval, only on Deo's separate go
 - [ ] Live proof on Deo's machine (+ PayPal.Me name in Config)
 - [ ] Reclaim dojo resources + cleanup (only at 100%)
+
+## Next-touch 1-11 + WiFi start batch (2026-12-30, dojo)
+- [x] Fresh main verified live first (591b73be PR #21), dojo = main,
+      DeoShop retail only, one dojo, one merge planned
+- [x] 1 brain/body/face/nerves: backend/architecture.py, one
+      concierge identity, GET /api/concierge/architecture
+- [x] 2+10 clones: backend/clones.py, 5-char task names, ID-first
+      reports, timeline clone name rendered, reclaim only at 100%
+- [x] 3+7 WiFi verbose start: compose bare ports (0.0.0.0 publish),
+      native uvicorn + vite bind 0.0.0.0, bind-test 0.0.0.0 +
+      127.0.0.1 + ::1, busy + next port holder untouched, [step N]
+      every phase, network WiFi link primary identity-probed,
+      127.0.0.1 second, loopback name never printed, LAN_IP override,
+      start.sh guard (PR #21) preserved
+- [x] 4 always infers: backend/inference.py cited or honest none,
+      POST /api/concierge/infer, never a dead end
+- [x] 5+8 checklist/Denise verbose gate: backend/checklist.py
+      STANDARD/DENISE_VERBOSE/WORKFLOW actions, flag = unchecked box
+- [x] 6 ADD-proof: backend/focus.py where/resume/park/metric +
+      concierge park/recall/what-was-i-doing in the workflow surface
+- [x] 9 chat inspection: identity/park/recall/lost/search-ask/
+      continue/nonsense honest-none, typed = tapped = voice handlers
+- [x] 11 optimized workflow: docs/BUILD_WORKFLOW.md +
+      scripts/workflow_preflight.py, dynamic counts, zero regression
+- [x] Targeted tests + Denise walk + full suite once (see delivery)
+- [ ] Merge once on Deo's go, blobs verified on main, tracker updated
+- [ ] Live proof on Deo's machine (Git Bash cd /d/2026build/DeoShop,
+      git pull origin main, ./start.sh --build, network link first
+      opens DeoShop on WiFi, local 127 second, concierge park/recall)
+- [ ] Reclaim dojo resources + cleanup (only at 100%)

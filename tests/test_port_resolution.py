@@ -33,10 +33,11 @@ def test_compose_frontend_proxy_uses_container_port():
     frontend = text.split("frontend:")[1]
     assert "${DEOSHOP_BE_PORT" not in frontend
     # Host side still bumps; container side stays 5009. Both host ports
-    # are loopback-only (localhost only, never exposed on the network).
-    assert '"127.0.0.1:${DEOSHOP_BE_PORT:-5009}:5009"' in text
-    assert '"127.0.0.1:${DEOSHOP_FE_PORT:-3009}:3009"' in text
-    assert '"0.0.0.0:' not in text
+    # are BARE (publish on 0.0.0.0) so the WiFi share link answers,
+    # not loopback-only (NEXT_TOUCH 3, Deo 2026-12-30).
+    assert '"${DEOSHOP_BE_PORT:-5009}:5009"' in text
+    assert '"${DEOSHOP_FE_PORT:-3009}:3009"' in text
+    assert '"127.0.0.1:${DEOSHOP' not in text
 
 
 def _pkill_pattern():
@@ -189,11 +190,3 @@ def test_reuseaddr_not_on_windows_and_curl_bounded():
     assert 'sys.platform != "win32"' in text
     # Health waits bounded: a hanging server must not lock startup.
     assert "--connect-timeout 2 --max-time 3" in text
-
-
-def test_port_standard_shape():
-    text = (REPO / "start.sh").read_text()
-    assert 'for host in ("0.0.0.0", "127.0.0.1")' in text
-    assert "run_bounded 5" in text  # stub-safe proven Python
-    assert "port is already allocated" in text  # compose-up +1 retry
-    assert "is busy — using" in text

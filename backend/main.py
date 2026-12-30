@@ -13,7 +13,7 @@ from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from . import audit_ledger, buyermatch, containers, flip_resources, hub, itemsearch, printful, wholesale, deliverable, flipcart, govauctions, hustle, resale, retail_apis, salepoints, scoring, sources as source_adapters, store, trends, workflow
+from . import architecture, audit_ledger, buyermatch, checklist as checklist_gate, clones, focus, inference, containers, flip_resources, hub, itemsearch, printful, wholesale, deliverable, flipcart, govauctions, hustle, resale, retail_apis, salepoints, scoring, sources as source_adapters, store, trends, workflow
 from .repository import BuyerRepository, ConfigRepository, ItemRepository, SearchRepository
 
 items_repo = ItemRepository()
@@ -116,6 +116,60 @@ class MoneyOutIn(BaseModel):
 @app.get("/api/health")
 def health():
     return {"status": "ok", "app": APP_NAME, "version": VERSION}
+
+
+# --- Next-touch standards 1-11 (Deo 2026-12-30): brain, clones,
+# inference, ADD-proof focus, checklist gate. Retail only; the one
+# concierge identity answers, clones report to her. ---
+
+@app.get("/api/concierge/architecture")
+def concierge_architecture():
+    return architecture.architecture()
+
+
+@app.get("/api/concierge/next-touch")
+def concierge_next_touch():
+    return {
+        "app": APP_NAME,
+        "standards": checklist_gate.STANDARD_ACTIONS,
+        "standard_count": len(checklist_gate.STANDARD_ACTIONS),
+        "denise_verbose": checklist_gate.DENISE_VERBOSE_ACTIONS,
+        "workflow": checklist_gate.workflow_checklist(),
+        "architecture": architecture.architecture(),
+    }
+
+
+class InferIn(BaseModel):
+    topic: str = ""
+    evidence: list[str] = []
+    resources: list[str] = []
+
+
+@app.post("/api/concierge/infer")
+def concierge_infer(body: InferIn):
+    return inference.infer(body.topic, body.evidence, body.resources)
+
+
+class CloneIn(BaseModel):
+    task: str
+    step: str = ""
+    done: int = 0
+    total: int = 0
+
+
+@app.post("/api/concierge/clone")
+def concierge_clone(body: CloneIn):
+    clone = clones.make_clone(body.task, body.step)
+    return {**clone,
+            "report": clones.clone_report(clone, body.task,
+                                          body.done, body.total)}
+
+
+@app.get("/api/concierge/focus")
+def concierge_focus(step: int = 1, selected: int = 0):
+    return focus.focus_state(
+        step=step, item_count=len(items_repo.list_enriched()),
+        selected_count=selected)
 
 
 def _scored(items: list[dict]) -> list[dict]:
