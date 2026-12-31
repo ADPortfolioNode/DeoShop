@@ -246,6 +246,7 @@ function ItemDetail({ item, config, onBack, onChanged }) {
   const [salepointMsg, setSalepointMsg] = useState("");
   const [buyerMatches, setBuyerMatches] = useState(null);
   const [wholesale, setWholesale] = useState(null);
+  const [franchiseArt, setFranchiseArt] = useState(null);
   const [pitchMsg, setPitchMsg] = useState("");
   const [printfulCost, setPrintfulCost] = useState(null);
   const [printfulBase, setPrintfulBase] = useState("");
@@ -257,6 +258,7 @@ function ItemDetail({ item, config, onBack, onChanged }) {
     api(`/api/items/${item.id}/salepoints`).then(setSalepoints).catch(() => setSalepoints(null));
     api(`/api/items/${item.id}/buyer-matches`).then(setBuyerMatches).catch(() => setBuyerMatches(null));
     api(`/api/items/${item.id}/wholesale`).then(setWholesale).catch(() => setWholesale(null));
+    api(`/api/items/${item.id}/franchise-custom-art`).then(setFranchiseArt).catch(() => setFranchiseArt(null));
     api(`/api/items/${item.id}/printful-cost`).then(setPrintfulCost).catch(() => setPrintfulCost(null));
   }, [item.id]);
 
@@ -507,6 +509,16 @@ function ItemDetail({ item, config, onBack, onChanged }) {
         <button className="btn" onClick={async()=>{try{await navigator.clipboard.writeText(wholesale.pitch_draft);setPitchMsg("Pitch draft copied — nothing sent.");}catch{setPitchMsg("Copy blocked by browser — select the draft text by hand.");}}}>Copy pitch draft</button>
         {pitchMsg && <p className="concierge" aria-live="polite">{pitchMsg}</p>}
         <p className="muted">{wholesale.note}</p>
+        {franchiseArt && (<div><h4>🎨 Franchise custom-art buyers — find &amp; market</h4>
+        <p className="concierge">{franchiseArt.inference}</p>
+        <ol className="sales">{franchiseArt.steps.map((st)=>(<li key={st.step}><b>Step {st.step}: {st.title}</b> — {st.detail}</li>))}</ol>
+        <div className="cards">{franchiseArt.segments.map((sg)=>(
+          <div className="card" key={sg.key}><b>{sg.fit_pct}% · {sg.band} — {sg.label}</b>
+          <p>{sg.pitch_angle}</p><p className="muted">{sg.badge} · buyer: {sg.buyer_role}</p>
+          <a className="btn" href={sg.url} target="_blank" rel="noreferrer">Find franchise buyers ↗</a></div>))}</div>
+        <h4>Franchise pitch draft — draft only, nothing sent</h4>
+        <pre className="muted" style={{whiteSpace:"pre-wrap"}}>{franchiseArt.pitch_draft}</pre>
+        <p className="muted">{franchiseArt.note}</p></div>)}
       </div>)}
       <h3>Find buyers</h3>
       <button className="btn primary" onClick={findBuyers}>Find buyers for this item</button>

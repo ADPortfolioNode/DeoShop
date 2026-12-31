@@ -377,6 +377,14 @@ def item_wholesale(item_id: str):
     return wholesale.wholesale_workflow(item, buyers_repo.list_all())
 
 
+@app.get("/api/items/{item_id}/franchise-custom-art")
+def item_franchise_custom_art(item_id: str):
+    item = items_repo.get(item_id)
+    if item is None:
+        raise HTTPException(404, "item not found")
+    return wholesale.franchise_custom_art(item, buyers_repo.list_all())
+
+
 # --- Printful vendor costs: cost = Printful.com price; wholesale = cost + $5 negotiation room ---
 @app.get("/api/printful/status")
 def printful_status():

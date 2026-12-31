@@ -363,3 +363,86 @@ def wholesale_workflow(item, buyers):
             "note": "Probability = transparent fit score from recorded fields, not a promised close rate. "
                     "Resources labelled OPEN BY HAND / NEEDS ACCOUNT — no buyer or contact invented. "
                     "Outreach draft-only, exact-text approval. Legal: own it / wholesale agreement, never retail arbitrage."}
+
+# --- Franchise custom-art buyers (Deo 2026-12-31) ---
+# Franchises/multi-location groups looking for custom art retail
+# products like Deo's (StainlessDeoism art apparel/merch) to stock or
+# co-brand across locations. Find -> market -> draft; no outreach sent,
+# no buyer/contact invented, searches open by hand.
+FRANCHISE_SEGMENTS = [
+    ("franchise_gift", "Franchise gift / souvenir shops", 38,
+     "franchise gift shop wholesale custom art merch buyer",
+     "local-art souvenir line for every location; small test order per store"),
+    ("coffee_chains", "Coffee / cafe franchise chains", 34,
+     "coffee franchise chain wholesale custom art apparel merch buyer",
+     "staff + retail art tees/hoodies matching brand culture"),
+    ("gym_franchise", "Gym / fitness franchise", 34,
+     "gym franchise wholesale custom art apparel merch buyer",
+     "member retail art apparel, location drops"),
+    ("barbershop_chains", "Barbershop / salon franchise chains", 32,
+     "barbershop franchise chain wholesale custom art merch buyer",
+     "culture-fit art apparel retail corner"),
+    ("hotel_franchise", "Hotel franchise gift retail", 30,
+     "hotel franchise gift shop wholesale custom art products buyer",
+     "destination art products guests take home"),
+    ("restaurant_franchise", "Restaurant franchise merch retail", 28,
+     "restaurant franchise wholesale custom art merch retail buyer",
+     "branded-art retail line beyond uniforms"),
+    ("franchise_expo", "Franchise expos / associations", 26,
+     "franchise expo association merch supplier buyer custom art",
+     "meet multi-unit owners in one room; verify dates by hand"),
+    ("multi_unit_owners", "Multi-unit franchise owners", 36,
+     "multi unit franchise owner wholesale custom art retail products buyer",
+     "one owner, many doors — pilot in one location, roll out on sell-through"),
+]
+
+def franchise_custom_art(item, buyers):
+    profile = product_profile(item)
+    cat = effective_category(item) or metadata_terms(item)["query"]
+    g = lambda s: "https://www.google.com/search?q=" + urllib.parse.quote_plus(s)
+    segments = []
+    for key, label, base, query, angle in FRANCHISE_SEGMENTS:
+        q = f"{query} {cat}"
+        factors = [{"factor": "segment fit for custom art retail", "points": base},
+                   {"factor": "category fit" + (" (apparel)" if profile["apparel"] else ""),
+                    "points": 16 if profile["apparel"] else 6},
+                   {"factor": f"pack readiness {profile['readiness_pct']}%",
+                    "points": round(profile["readiness_pct"] / 100 * 25)},
+                   {"factor": "your product" if profile["is_deo_product"] else "not marked your product",
+                    "points": 10 if profile["is_deo_product"] else 0},
+                   {"factor": "access friction (open by hand)", "points": -4}]
+        score = max(0, min(100, sum(f["points"] for f in factors)))
+        segments.append({"key": key, "label": label, "query": q, "url": g(q),
+                         "badge": "OPEN BY HAND", "pitch_angle": angle,
+                         "buyer_role": "franchise merch / retail buyer, multi-unit owner",
+                         "fit_pct": score,
+                         "band": "HIGH" if score >= 65 else "MEDIUM" if score >= 45 else "LOW",
+                         "factors": factors})
+    segments.sort(key=lambda s: -s["fit_pct"])
+    on_file = wholesale_buyers_on_file(item, profile, buyers)
+    price = (f"${profile['bulk_unit_price']:g}/unit wholesale (cost + $5 negotiation room)"
+             if profile["bulk_unit_price"] else "[wholesale after Printful cost known]")
+    draft = (f"Hi [buyer name] — Anthony Dickerson, StainlessDeoism. I make custom art "
+             f"retail products like “{item.get('title')}” ({cat}). For your locations: "
+             f"{price} at 12+ units, paid orders vendor-fulfilled, pilot in one store, "
+             f"roll out on sell-through. Sample + line sheet available. Open to a pilot?\n"
+             f"[DRAFT ONLY — exact-text approval before sending. Nothing sent.]")
+    steps = [
+        {"step": 1, "title": "Find", "detail": f"{len(segments)} franchise segments ranked; open searches by hand, record real buyers only."},
+        {"step": 2, "title": "Qualify", "detail": "Locations count, retail corner, current merch, buyer name/role — verify, never invent."},
+        {"step": 3, "title": "Market", "detail": "Pitch angle per segment + sample/line sheet; pilot one location first."},
+        {"step": 4, "title": "Draft", "detail": "Outreach draft only — exact-text approval before any send."},
+        {"step": 5, "title": "Pilot gate", "detail": "Deposit/sample gate before bulk; wholesale agreement, seller of record."},
+        {"step": 6, "title": "Roll out", "detail": "Sell-through proof -> more locations; ledger every order."},
+    ]
+    return {"item_id": item.get("id"), "title": item.get("title"),
+            "segments": segments, "steps": steps, "pitch_draft": draft,
+            "buyers_on_file": on_file,
+            "counts": {"segments": len(segments),
+                       "high": sum(1 for s in segments if s["band"] == "HIGH"),
+                       "buyers_on_file": len(on_file)},
+            "inference": (f"Franchise custom-art buyers for “{item.get('title')}”: "
+                          f"{len(segments)} segments ranked, top {segments[0]['label']} "
+                          f"({segments[0]['fit_pct']}%). Searches open by hand — no buyer "
+                          f"invented, no outreach sent."),
+            "note": "Draft-only outreach, exact-text approval. Wholesale = cost + $5, never below cost floor."}
