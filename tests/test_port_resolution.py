@@ -106,7 +106,7 @@ def _wait_body(url, timeout=40):
 
 
 def test_preview_proxies_api_to_backend(fresh_data_dir):
-    """`vite preview` (what Docker mode runs) must proxy /api to the
+    """`vite preview` (native fallback; Docker serves via nginx) must proxy /api to the
     backend — the pairing check start.sh runs through the frontend."""
     if os.name != "posix":
         pytest.skip("posix only")

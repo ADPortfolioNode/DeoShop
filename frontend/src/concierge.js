@@ -90,3 +90,19 @@ export function parseCommand(text, items = [], sources = []) {
   }
   return { action: "unknown", heard: t };
 }
+
+// Thread (Deo 2026-12-31 next-touch): the concierge conversation
+// renders as a scrolling thread over time. Entries APPEND in
+// order, each with its own timestamp; labels are fixed ("You" /
+// "Concierge") at append time and never change, and earlier
+// entries are never mutated or relabelled by later ones.
+export const THREAD_LABELS = ["You", "Concierge"];
+
+export function appendThread(thread, label, text, now) {
+  const fixed = THREAD_LABELS.includes(label) ? label : "Concierge";
+  const at = now instanceof Date ? now.toISOString()
+    : String(now || new Date().toISOString());
+  const entry = { id: (thread?.length || 0) + 1, label: fixed,
+                  text: String(text || ""), at };
+  return [...(thread || []), entry];
+}

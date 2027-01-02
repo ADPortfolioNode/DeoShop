@@ -243,3 +243,31 @@ handlers.
       git pull origin main, ./start.sh --build, network link first
       opens DeoShop on WiFi, local 127 second, concierge park/recall)
 - [ ] Reclaim dojo resources + cleanup (only at 100%)
+
+## Next-touch Jan 1 gaps (2027-01-02, dojo, DeoShop retail only)
+- [x] Fresh main verified live first (f72ab72e PR #23), one dojo
+      models main, gaps only, one merge planned
+- [x] Dynamic WiFi (SBA PR #42 pattern): private-LAN origin
+      (192.168/10/172.16-31) always same-origin /api ignoring
+      baked VITE_API_BASE_URL/backend_host (frontend/src/api.js,
+      api + adminApi), loopback baked ignored off-loopback,
+      nginx.prod.conf server_name _ + no-store index.html +
+      /api proxy to backend:5009 (Docker frontend), root
+      .dockerignore keeps frontend/.env* out of the build,
+      Vite dev/preview no-store headers, guard tests
+- [x] Recursive spider: container MCP children that declare
+      their own MCP endpoint are walked as parents,
+      path-addressed, cycle guard by endpoint identity on the
+      ancestor path, depth guard, dynamic parent/child/node
+      counts, declared web links open-by-hand never fetched,
+      nothing invented; nested render with paths + open-by-hand
+- [x] Thread: concierge conversation appends timestamped
+      entries over time in a scrolling thread, fixed
+      You/Concierge labels, earlier entries never relabelled
+- [x] Targeted tests + Denise walk (see delivery), zero regression
+- [ ] Merge once on Deo's go, blobs verified on main, tracker updated
+- [ ] Live proof on Deo's machine (Git Bash cd /d/2026build/DeoShop,
+      git pull origin main, ./start.sh --build, network WiFi link
+      first opens DeoShop + /api answers same-origin on phone,
+      local 127 second, spider nested paths, thread scrolls)
+- [ ] Reclaim dojo resources + cleanup (only at 100%)

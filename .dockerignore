@@ -1,0 +1,15 @@
+# Never bake local env (a stale/loopback API URL in frontend/.env
+# breaks the WiFi share link — SBA login lesson) or local build
+# state into an image. Build context is the repo root.
+.env
+.env.*
+frontend/.env*
+**/.env
+**/.env.*
+.venv/
+frontend/node_modules/
+frontend/dist/
+__pycache__/
+**/__pycache__/
+.pytest_cache/
+*.pyc

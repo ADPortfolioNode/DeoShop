@@ -12,6 +12,8 @@ export default defineConfig({
   // Bind 0.0.0.0 so the WiFi share link (LAN IP) and the local
   // 127.0.0.1 link both answer. Never print the loopback NAME: it can
   // resolve to ::1 where another app answers (Media lesson).
-  server: { host: "0.0.0.0", port: fePort, strictPort: true, proxy: { "/api": `http://${beHost}:${bePort}` } },
-  preview: { host: "0.0.0.0", port: fePort, strictPort: true, proxy: { "/api": `http://${beHost}:${bePort}` } },
+  // no-store so a rebuild never serves a stale index shell on
+  // the WiFi link (nginx.prod.conf does the same in Docker).
+  server: { host: "0.0.0.0", port: fePort, strictPort: true, headers: { "Cache-Control": "no-store" }, proxy: { "/api": `http://${beHost}:${bePort}` } },
+  preview: { host: "0.0.0.0", port: fePort, strictPort: true, headers: { "Cache-Control": "no-store" }, proxy: { "/api": `http://${beHost}:${bePort}` } },
 });
