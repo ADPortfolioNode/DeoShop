@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { SORTS, applyCatalog, facets, sourceOf } from "./catalog.js";
-import { CONCIERGE_HELP, parseCommand } from "./concierge.js";
+import { CONCIERGE_HELP, appendThread, parseCommand } from "./concierge.js";
+import { apiUrl } from "./api.js";
 import { GUIDE_STEPS, TIMELINE_NODES, backAction, nextAction, timelineTask, workflowProgress } from "./guided.js";
 
 /* Sin City shell, COLOR products (Deo 2026-12-18): the website is
@@ -59,7 +60,7 @@ const GATE_LABEL = {
 };
 
 async function api(path, opts) {
-  const res = await fetch(path, {
+  const res = await fetch(apiUrl(path), {
     headers: { "Content-Type": "application/json" },
     ...(opts || {}),
   });
@@ -572,7 +573,7 @@ function ConfigView({ config, onSaved }) {
   const [ledgerMsg, setLedgerMsg] = useState("");
   const [moneyOut, setMoneyOut] = useState({ amount: "", reason: "" });
   const adminApi = async (path, opts) => {
-    const res = await fetch(path, {
+    const res = await fetch(apiUrl(path), {
       headers: { "Content-Type": "application/json", "X-DeoShop-Admin": adminToken },
       ...(opts || {}),
     });
@@ -1537,6 +1538,21 @@ function FlipBuyingResources() {
    Free MCP APIs, spidered parent-child: Western Container Sales
    (delivered prices) + Container Corridor (depot prices).
    No key, no account; delivery/resale never guessed. */
+function SpiderNode({ node }) {
+  return (
+    <li><b>{node.name || node.label}</b>
+      {node.path && <> · <span className="card-sub">{node.path}</span></>}
+      {node.required?.length > 0 && <> — needs {node.required.join(", ")}</>}
+      {node.read_only && <> · read-only</>}
+      {node.status && node.status !== "ok" && <> · {node.status}</>}
+      {node.open_by_hand && <> · <a href={node.open_by_hand} target="_blank" rel="noreferrer">open by hand ↗</a></>}
+      {node.children?.length > 0 && (
+        <ul>{node.children.map((c) => <SpiderNode key={c.path || c.name} node={c} />)}</ul>
+      )}
+    </li>
+  );
+}
+
 function ShippingContainers() {
   const [zip, setZip] = useState("11423");
   const [size, setSize] = useState("");
@@ -1566,7 +1582,7 @@ function ShippingContainers() {
       const res = await api("/api/containers/spider");
       setSpider(res);
       setStatus(res.parent_count + " parent APIs, " + res.child_count +
-        " child tools discovered live. " + res.note);
+        " child tools, " + res.node_count + " nodes discovered live. " + res.note);
     } catch (e) {
       setStatus("Spider could not walk the APIs: " + e.message);
     } finally { setBusy(false); }
@@ -1614,12 +1630,9 @@ function ShippingContainers() {
         <div className="cards">{spider.parents.map((p) => (
           <div className="buyer-card" key={p.key}>
             <b>{p.label}</b> <span className="badge">{p.status}</span>
-            <p className="card-sub">Parent API · free, no key · {p.child_count} child tools</p>
-            <ul>{p.children.map((c) => (
-              <li key={c.name}><b>{c.name}</b>
-                {c.required.length > 0 && <> — needs {c.required.join(", ")}</>}
-                {c.read_only && <> · read-only</>}</li>
-            ))}</ul>
+            <p className="card-sub">Parent API · free, no key · {p.child_count} child tools · {p.node_count} nodes · {p.path}</p>
+            <ul>{p.children.map((c) => <SpiderNode key={c.path || c.name} node={c} />)}</ul>
+            {p.open_by_hand && <p className="card-sub"><a href={p.open_by_hand} target="_blank" rel="noreferrer">Open parent by hand ↗</a></p>}
             {p.error && <p className="card-sub">{p.error}</p>}
           </div>
         ))}</div>
@@ -1794,6 +1807,12 @@ function WorkflowHome({ dash, error, onOpen, onAdd, onLoaded }) {
   // first; secondary find tools hide behind "More tools" until tapped.
   const [showMore, setShowMore] = useState(false);
   const [tasks, setTasks] = useState([]); // concierge task timeline
+  const [thread, setThread] = useState([]); // scrolling thread, appends only
+  const threadRef = useRef(null);
+  useEffect(() => {
+    const el = threadRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [thread]);
   const [parked, setParked] = useState(() => {
     try { return JSON.parse(localStorage.getItem("deoshop-parked") || "[]"); }
     catch { return []; }
@@ -1911,6 +1930,10 @@ function WorkflowHome({ dash, error, onOpen, onAdd, onLoaded }) {
       case "open": { const it = items.find((i) => i.id === c.id); if (it) onOpen(it); say("Opened " + c.title + "."); } break;
       default: say("Honest none — I did not catch that, and I will not guess. Next step: " + CONCIERGE_HELP);
     }
+    // Thread appends over time: fixed You/Concierge labels,
+    // timestamped, earlier entries never change.
+    setThread((cur) => appendThread(
+      appendThread(cur, "You", text), "Concierge", lastMsg));
     // Timeline: heard -> understood -> worked -> next, lit per task.
     setTasks((cur) => [timelineTask(text, c.action, lastMsg, step), ...cur].slice(0, 6));
   };
@@ -1997,6 +2020,17 @@ function WorkflowHome({ dash, error, onOpen, onAdd, onLoaded }) {
           <button className="btn" onClick={voice} aria-label="Voice command">🎤 Voice</button>
         </div>
         {cmdMsg && <p className="concierge" aria-live="polite">{cmdMsg}</p>}
+        {thread.length > 0 && (
+          <ol className="concierge-thread" aria-label="Concierge thread" ref={threadRef}>
+            {thread.map((e) => (
+              <li key={e.id} className="thread-entry">
+                <b>{e.label}</b>{" "}
+                <time dateTime={e.at}>{new Date(e.at).toLocaleTimeString()}</time>
+                <span> {e.text}</span>
+              </li>
+            ))}
+          </ol>
+        )}
         {tasks.length > 0 && (
           <ol className="concierge-timeline" aria-label="Concierge task timeline">
             {tasks.map((t, i) => (

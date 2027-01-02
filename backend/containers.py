@@ -139,53 +139,141 @@ def tool_call(parent: dict, name: str, arguments: dict,
     return {}
 
 
-def spider(transport=None, timeout: float = 25.0) -> dict:
-    """Walk each parent API and list its child tools (live)."""
-    parents = []
-    for parent in PARENTS:
-        node = {k: parent[k] for k in
-                ("key", "label", "endpoint", "site", "free",
-                 "key_required")}
+def _declared_link(tool: dict) -> tuple[str, bool]:
+    """(url, is_mcp_endpoint) a tool itself declares, else ("", False).
+
+    Only links the live tools/list payload actually carries are
+    followed or shown — a child endpoint is never invented.
+    """
+    sources = [tool, tool.get("_meta") or {}, tool.get("meta") or {}]
+    for src in sources:
+        if not isinstance(src, dict):
+            continue
+        for key in ("mcp_endpoint", "endpoint"):
+            url = str(src.get(key) or "").strip()
+            if url.startswith("https://"):
+                return url, True
+        for key in ("url", "href", "site", "open_by_hand"):
+            url = str(src.get(key) or "").strip()
+            if url.startswith("https://"):
+                return url, "/mcp" in url
+    return "", False
+
+
+def _walk_parent(parent: dict, path: str, depth: int, ancestors: tuple,
+                 transport, timeout: float, max_depth: int) -> dict:
+    """One parent node; children that declare their own MCP
+    endpoint become parents themselves (recursive spider,
+    Deo 2026-12-31). Path-addressed, cycle guard by endpoint
+    identity along the ancestor chain, depth guard, dynamic
+    counts from the actual tree. Declared non-MCP links are
+    open-by-hand and are never fetched."""
+    node = {k: parent.get(k) for k in
+            ("key", "label", "endpoint", "site", "free",
+             "key_required")}
+    node.update(path=path, depth=depth,
+                open_by_hand=parent.get("site") or parent.get("endpoint"))
+    if parent["endpoint"] in ancestors:
+        node.update(status="cycle — endpoint already on this path, "
+                           "not walked again",
+                    children=[], child_count=0, node_count=1)
+        return node
+    try:
+        # Handshake is best-effort: Container Corridor answers
+        # tools/list even when initialize drops the reply.
         try:
-            # Handshake is best-effort: Container Corridor answers
-            # tools/list even when initialize drops the reply.
-            try:
-                mcp_call(parent, "initialize",
-                         {"protocolVersion": "2025-03-26",
-                          "capabilities": {},
-                          "clientInfo": {"name": "deoshop",
-                                         "version": "1"}},
-                         transport=transport, timeout=timeout)
-            except Exception:
-                pass
-            listed = mcp_call(parent, "tools/list", {},
-                              transport=transport, timeout=timeout)
-            children = []
-            for tool in listed.get("tools") or []:
-                schema = tool.get("inputSchema") or {}
-                children.append({
-                    "name": tool.get("name", ""),
-                    "title": tool.get("title", ""),
-                    "description": (tool.get("description")
-                                    or "")[:280],
-                    "required": list(schema.get("required") or []),
-                    "read_only": bool(
-                        (tool.get("annotations") or {})
-                        .get("readOnlyHint")),
-                })
-            node.update(status="ok", children=children,
-                        child_count=len(children))
-        except Exception as exc:  # honest, other parent still walks
-            node.update(status="unreachable", children=[],
-                        child_count=0, error=str(exc)[:300])
-        parents.append(node)
+            mcp_call(parent, "initialize",
+                     {"protocolVersion": "2025-03-26",
+                      "capabilities": {},
+                      "clientInfo": {"name": "deoshop",
+                                     "version": "1"}},
+                     transport=transport, timeout=timeout)
+        except Exception:
+            pass
+        listed = mcp_call(parent, "tools/list", {},
+                          transport=transport, timeout=timeout)
+        children = []
+        for tool in listed.get("tools") or []:
+            schema = tool.get("inputSchema") or {}
+            name = tool.get("name", "")
+            child = {
+                "name": name,
+                "title": tool.get("title", ""),
+                "description": (tool.get("description")
+                                or "")[:280],
+                "required": list(schema.get("required") or []),
+                "read_only": bool(
+                    (tool.get("annotations") or {})
+                    .get("readOnlyHint")),
+                "path": f"{path}/{name}",
+                "depth": depth + 1,
+                "children": [], "child_count": 0, "node_count": 1,
+            }
+            link, is_mcp = _declared_link(tool)
+            if link and is_mcp:
+                if link in ancestors + (parent["endpoint"],):
+                    child.update(
+                        status="cycle — endpoint already on this "
+                               "path, not walked again",
+                        open_by_hand=link)
+                elif depth + 1 >= max_depth:
+                    child.update(
+                        status="depth limit — open by hand, "
+                               "not walked deeper",
+                        open_by_hand=link)
+                else:
+                    sub = _walk_parent(
+                        {"key": name,
+                         "label": tool.get("title") or name,
+                         "endpoint": link, "site": link,
+                         "free": None, "key_required": None},
+                        child["path"], depth + 1,
+                        ancestors + (parent["endpoint"],),
+                        transport, timeout, max_depth)
+                    child.update(
+                        status=sub["status"],
+                        children=sub["children"],
+                        child_count=sub["child_count"],
+                        node_count=sub["node_count"],
+                        open_by_hand=link)
+                    if sub.get("error"):
+                        child["error"] = sub["error"]
+            elif link:
+                child.update(status="open-by-hand", open_by_hand=link)
+            children.append(child)
+        node.update(status="ok", children=children,
+                    child_count=len(children),
+                    node_count=1 + sum(c["node_count"]
+                                       for c in children))
+    except Exception as exc:  # honest, other parent still walks
+        node.update(status="unreachable", children=[],
+                    child_count=0, node_count=1,
+                    error=str(exc)[:300])
+    return node
+
+
+def spider(transport=None, timeout: float = 25.0,
+           max_depth: int = 3) -> dict:
+    """Walk each parent API recursively and list its child tools
+    (live). Children can be parents when they declare their own
+    MCP endpoint; counts are dynamic from the walked tree."""
+    parents = [_walk_parent(parent, parent["key"], 0, (),
+                            transport, timeout, max_depth)
+               for parent in PARENTS]
     return {
         "parents": parents,
         "parent_count": len(parents),
         "child_count": sum(p["child_count"] for p in parents),
-        "note": ("Parent-child spider: each free API is a parent, "
-                 "its MCP tools are the children, discovered live "
-                 "with tools/list. No key, no account."),
+        "node_count": sum(p["node_count"] for p in parents),
+        "max_depth": max_depth,
+        "note": ("Recursive parent-child spider: each free API is "
+                 "a parent, its MCP tools are the children, and a "
+                 "child that declares its own MCP endpoint is "
+                 "walked as a parent too — discovered live with "
+                 "tools/list, path-addressed, cycle/depth "
+                 "guarded. Declared web links are open-by-hand, "
+                 "never fetched. No key, no account, nothing "
+                 "invented."),
     }
 
 
